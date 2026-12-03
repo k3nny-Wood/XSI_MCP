@@ -27,6 +27,11 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_scene_file` | new / open / save |
 | `xsi_import_export` | FBX, glTF and GLB through the XsiFbx add-on |
 | `xsi_dialog` | list the dialogs open in Softimage, or press a button in one |
+| `xsi_create` / `xsi_create_mesh` | a primitive (Cube, Sphere, Cylinder, ... or a Null) with optional parameters and transform, or a mesh from raw points and polygons |
+| `xsi_mesh_info` | counts, bounding box, operators, clusters; optionally the points and polygon vertex lists |
+| `xsi_transform` / `xsi_set_points` | set or offset position, rotation, scale (local or global); move mesh points |
+| `xsi_modify` | topology operators on components: extrude, extrude_axis, bevel, subdivide_polygon, subdivide_edge, split_edge, split_polygon, delete, weld, bridge, triangulate, quadrangulate. Operator parameters are passed by name; the operator is frozen by default |
+| `xsi_object` | delete, duplicate, rename, parent, freeze, merge meshes, boolean union / difference / intersection (the result is on the first object; the second stays) |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).
@@ -42,4 +47,4 @@ Anything else is a script: `xsi_run` reaches the whole Softimage object model an
 
 ## Test
 
-With a Softimage that has run `XsiMcpStart`: `python tools/smoke.py` (19 checks: tools, scripts and errors, scene, parameters, selection, screenshot, a blocking dialog named and dismissed). `python tools/xsirun.py "result = 1 + 1"` runs one snippet.
+With a Softimage that has run `XsiMcpStart`: `python tools/smoke.py` (29 checks: tools, scripts and errors, scene, parameters, selection, screenshot, a blocking dialog named and dismissed). `python tools/xsirun.py "result = 1 + 1"` runs one snippet.

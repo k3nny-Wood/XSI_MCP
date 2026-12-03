@@ -232,8 +232,8 @@ def _make_env():
     env["json"] = json
     env["os"] = os
     try:
-        from win32com.client import constants as c
-        env["c"] = c
+        import win32com.client
+        env["c"] = win32com.client.constants   # the SDK's si... constants (Softimage's own `c` is a COM object that lacks them)
     except Exception:
         pass
     return env

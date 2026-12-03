@@ -161,6 +161,258 @@ else:
 '''
 
 
+# ---- modeling snippets ------------------------------------------------------------------------------------------------------------
+
+MODEL_COMMON = r'''
+import win32com.client
+K = win32com.client.constants
+def find(name):
+    o = Application.Dictionary.GetObject(name, False)
+    if o is None:
+        raise Exception("no object named " + name)
+    return o
+def geo(o):
+    return o.ActivePrimitive.Geometry
+def counts(o):
+    g = geo(o)
+    return {"points": g.Points.Count, "edges": g.Edges.Count, "polygons": g.Polygons.Count}
+def comps(o, kind, idx):
+    key = {"polygon": "poly", "poly": "poly", "edge": "edge", "point": "pnt", "pnt": "pnt", "vertex": "pnt"}[kind]
+    if idx in (None, "all", "*"):
+        return "%s.%s[*]" % (o.FullName, key)
+    return "%s.%s[%s]" % (o.FullName, key, ",".join(str(int(i)) for i in idx))
+def opobj(r):
+    try:
+        return Application.Dictionary.GetObject(str(r), False)
+    except Exception:
+        return None
+def undo_begin(label):
+    try:
+        Application.BeginUndo(label)
+    except Exception:
+        pass
+def undo_end():
+    try:
+        Application.EndUndo()
+    except Exception:
+        pass
+'''
+
+CREATE = r'''
+parent = find(ARGS["parent"]) if ARGS.get("parent") else Application.ActiveSceneRoot
+kind = ARGS.get("type", "Cube")
+name = ARGS.get("name") or kind
+undo_begin("MCP create " + kind)
+try:
+    if kind.lower() == "null":
+        o = parent.AddNull(name)
+    else:
+        o = parent.AddGeometry(kind, "MeshSurface", name)
+    for k, v in (ARGS.get("parameters") or {}).items():   # e.g. {"subdivu": 20, "radius": 2}
+        o.Parameters(k).Value = v
+    t = o.Kinematics.Local
+    for key, names in (("position", ("posx", "posy", "posz")), ("rotation", ("rotx", "roty", "rotz")), ("scale", ("sclx", "scly", "sclz"))):
+        vals = ARGS.get(key)
+        if vals:
+            for n, v in zip(names, vals):
+                t.Parameters(n).Value = v
+finally:
+    undo_end()
+info = {"name": o.FullName}
+try:
+    info.update(counts(o))
+except Exception:
+    pass
+result = info
+'''
+
+CREATE_MESH = r'''
+pts = ARGS["points"]
+polys = ARGS["polygons"]
+xs = tuple(float(p[0]) for p in pts)
+ys = tuple(float(p[1]) for p in pts)
+zs = tuple(float(p[2]) for p in pts)
+flat = []
+for poly in polys:
+    for i in poly:
+        if i < 0 or i >= len(pts):
+            raise Exception("polygon uses point %d but there are only %d points" % (i, len(pts)))
+    flat.append(len(poly))
+    flat.extend(int(i) for i in poly)
+parent = find(ARGS["parent"]) if ARGS.get("parent") else Application.ActiveSceneRoot
+undo_begin("MCP create mesh")
+try:
+    o = parent.AddPolygonMesh((xs, ys, zs), tuple(flat), ARGS.get("name") or "mesh")
+finally:
+    undo_end()
+info = {"name": o.FullName}
+info.update(counts(o))
+result = info
+'''
+
+MESH_INFO = r'''
+o = find(ARGS["target"])
+g = geo(o)
+info = counts(o)
+pa = g.Points.PositionArray
+n = len(pa[0])
+if n:
+    info["bbox_min"] = [round(min(pa[i]), 5) for i in range(3)]
+    info["bbox_max"] = [round(max(pa[i]), 5) for i in range(3)]
+what = ARGS.get("detail", "summary")
+limit = int(ARGS.get("limit", 200))
+if what in ("points", "all"):
+    info["points_xyz"] = [[round(pa[0][i], 5), round(pa[1][i], 5), round(pa[2][i], 5)] for i in range(min(n, limit))]
+if what in ("polygons", "all"):
+    polys = []
+    for i in range(min(g.Polygons.Count, limit)):
+        polys.append([v.Index for v in g.Polygons(i).Vertices])
+    info["polygons_points"] = polys
+try:
+    info["operators"] = [p.Name for p in o.ActivePrimitive.ConstructionHistory]
+except Exception:
+    pass
+try:
+    info["clusters"] = [cl.Name + " (" + cl.Type + ")" for cl in g.Clusters]
+except Exception:
+    pass
+result = info
+'''
+
+TRANSFORM = r'''
+o = find(ARGS["target"])
+use_global = ARGS.get("space", "local") == "global"
+t = o.Kinematics.Global if use_global else o.Kinematics.Local
+rel = bool(ARGS.get("relative", False))
+undo_begin("MCP transform")
+try:
+    for key, names in (("position", ("posx", "posy", "posz")), ("rotation", ("rotx", "roty", "rotz")), ("scale", ("sclx", "scly", "sclz"))):
+        vals = ARGS.get(key)
+        if vals:
+            for n, v in zip(names, vals):
+                if v is None:
+                    continue
+                p = t.Parameters(n)
+                p.Value = (p.Value + v) if (rel and key != "scale") else ((p.Value * v) if rel else v)
+finally:
+    undo_end()
+now = {}
+for key, names in (("position", ("posx", "posy", "posz")), ("rotation", ("rotx", "roty", "rotz")), ("scale", ("sclx", "scly", "sclz"))):
+    now[key] = [round(t.Parameters(n).Value, 5) for n in names]
+result = {"name": o.FullName, "space": "global" if use_global else "local", "transform": now}
+'''
+
+SET_POINTS = r'''
+o = find(ARGS["target"])
+g = geo(o)
+idx = ARGS["indices"]
+pos = ARGS["positions"]
+if len(idx) != len(pos):
+    raise Exception("indices and positions must have the same length")
+n = g.Points.Count
+rel = bool(ARGS.get("relative", False))
+undo_begin("MCP move points")
+try:
+    for i, p in zip(idx, pos):
+        if i < 0 or i >= n:
+            raise Exception("point %d does not exist (0..%d)" % (i, n - 1))
+        Application.Translate("%s.pnt[%d]" % (o.FullName, i), p[0], p[1], p[2], K.siRelative if rel else K.siAbsolute, K.siParent, K.siObj, K.siXYZ)
+finally:
+    undo_end()
+result = {"moved": len(idx), "name": o.FullName}
+'''
+
+# operation -> (command preset, default component kind, what a result can be checked against)
+MODEL_OPS = {
+    "extrude": ("ExtrudeComponentNormal", "polygon"),
+    "extrude_axis": ("ExtrudeComponentAxis", "polygon"),
+    "bevel": ("BevelComponent", "edge"),
+    "subdivide_polygon": ("SubdividePolygon", "polygon"),
+    "subdivide_edge": ("SubdivideEdge", "edge"),
+    "split_edge": ("SplitEdge", "edge"),
+    "split_polygon": ("SplitPolygon", "polygon"),
+    "delete": ("DeleteComponent", "polygon"),
+    "weld": ("WeldPoints", "point"),
+    "bridge": ("BridgePolygon", "polygon"),
+    "triangulate": ("TriangulatePolygons", "polygon"),
+    "quadrangulate": ("Quadrangulate", "polygon"),
+}
+
+MODIFY = r'''
+OPS = json.loads(%r)
+name = ARGS["operation"]
+if name not in OPS:
+    raise Exception("unknown operation %%r; choose from %%s" %% (name, ", ".join(sorted(OPS))))
+preset, default_kind = OPS[name]
+o = find(ARGS["target"])
+before = counts(o)
+kind = ARGS.get("component_type") or default_kind
+sel = comps(o, kind, ARGS.get("indices", "all"))
+undo_begin("MCP " + name)
+try:
+    r = Application.ApplyTopoOp(preset, sel)
+    op = opobj(r)
+    applied = {}
+    for k, v in (ARGS.get("parameters") or {}).items():
+        try:
+            op.Parameters(k).Value = v
+            applied[k] = v
+        except Exception as e:
+            raise Exception("operator %%s has no parameter %%r (it has: %%s)" %% (preset, k, ", ".join(p.ScriptName for p in op.Parameters)))
+    if ARGS.get("freeze", True):
+        Application.FreezeObj(o.FullName)
+finally:
+    undo_end()
+result = {"operation": name, "before": before, "after": counts(o), "parameters_set": applied}
+'''
+
+OBJECT_OP = r'''
+action = ARGS["action"]
+names = ARGS.get("names") or ([ARGS["target"]] if ARGS.get("target") else [])
+if action != "merge" and action != "boolean" and not names:
+    raise Exception("give target or names")
+undo_begin("MCP " + action)
+try:
+    if action == "delete":
+        Application.DeleteObj(",".join(find(n).FullName for n in names))
+        result = "deleted " + ", ".join(names)
+    elif action == "duplicate":
+        out = []
+        for n in names:
+            r = Application.Duplicate(find(n).FullName, ARGS.get("count", 1), 2, 1, 0, 0, 0, 0, 0, 0)
+            out.append(str(r))
+        result = "duplicated: " + "; ".join(out)
+    elif action == "rename":
+        o = find(names[0])
+        o.Name = ARGS["new_name"]
+        result = "renamed to " + o.FullName
+    elif action == "parent":
+        newp = find(ARGS["parent"]) if ARGS.get("parent") else Application.ActiveSceneRoot
+        for n in names:
+            newp.AddChild(find(n))
+        result = "parented %d object(s) under %s" % (len(names), newp.FullName)
+    elif action == "freeze":
+        for n in names:
+            Application.FreezeObj(find(n).FullName)
+        result = "froze " + ", ".join(names)
+    elif action == "merge":
+        if len(names) < 2:
+            raise Exception("merge needs at least two names")
+        r = Application.ApplyGenOp("MeshMerge", "", ",".join(find(n).FullName for n in names), 3, "siPersistentOperation")
+        result = "merged: " + str(r) + " ; children now: " + ", ".join(c.Name for c in Application.ActiveSceneRoot.Children)
+    elif action == "boolean":
+        if len(names) != 2:
+            raise Exception("boolean needs exactly two names: [first, second]")
+        mode = {"union": "BooleanUnion", "difference": "BooleanDifference", "intersection": "BooleanIntersection"}[ARGS.get("mode", "union")]
+        r = Application.ApplyGenOp(mode, "", ",".join(find(n).FullName for n in names), 3, "siPersistentOperation")
+        result = "boolean %s applied: %s" % (ARGS.get("mode", "union"), r)
+    else:
+        raise Exception("unknown action " + action)
+finally:
+    undo_end()
+'''
+
+
 def snippet(body, args):
     return args_header(args) + body
 
@@ -335,6 +587,29 @@ TOOLS = [
      "or 'press' with the dialog's title and a button name such as OK, Cancel, Yes, No (button 'close' closes it).",
      obj({"action": {"type": "string", "enum": ["list", "press"]}, "title": {"type": "string"}, "button": {"type": "string"}}, ["action"])),
     ("xsi_screenshot", "A picture of Softimage's main window (only that window, never the desktop).", obj({})),
+    ("xsi_create", "Create a primitive mesh (Cube, Sphere, Cylinder, Cone, Torus, Grid, Disc, Capsule... as in Softimage's Get > Primitive > Polygon Mesh) or a Null. "
+     "Optional parameters are the primitive's own (e.g. {\"radius\": 2, \"subdivu\": 24}), position/rotation/scale are [x,y,z] (degrees).",
+     obj({"type": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "parameters": {"type": "object"},
+          "position": {"type": "array", "items": {"type": "number"}}, "rotation": {"type": "array", "items": {"type": "number"}}, "scale": {"type": "array", "items": {"type": "number"}}})),
+    ("xsi_create_mesh", "Create a polygon mesh from raw data: points as [[x,y,z],...], polygons as lists of point indices ([[0,1,2,3],...]; counter-clockwise seen from outside).",
+     obj({"points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}, "polygons": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+          "name": {"type": "string"}, "parent": {"type": "string"}}, ["points", "polygons"])),
+    ("xsi_mesh_info", "Describe a mesh: point/edge/polygon counts, bounding box, operators on it, clusters; detail 'points', 'polygons' or 'all' also lists them (up to limit).",
+     obj({"target": {"type": "string"}, "detail": {"type": "string", "enum": ["summary", "points", "polygons", "all"]}, "limit": {"type": "integer"}}, ["target"])),
+    ("xsi_transform", "Set or offset an object's position, rotation (degrees) and scale as [x,y,z] (use null to leave one axis alone). relative=true adds to position/rotation and multiplies scale. space: local (default) or global.",
+     obj({"target": {"type": "string"}, "position": {"type": "array"}, "rotation": {"type": "array"}, "scale": {"type": "array"},
+          "relative": {"type": "boolean"}, "space": {"type": "string", "enum": ["local", "global"]}}, ["target"])),
+    ("xsi_set_points", "Move mesh points: indices [i,...] with positions [[x,y,z],...] (absolute, or offsets with relative=true), in the mesh's local space.",
+     obj({"target": {"type": "string"}, "indices": {"type": "array", "items": {"type": "integer"}}, "positions": {"type": "array"}, "relative": {"type": "boolean"}}, ["target", "indices", "positions"])),
+    ("xsi_modify", "Edit mesh topology on components. operation: " + ", ".join(sorted(MODEL_OPS)) + ". indices: list of component numbers or 'all' (components are polygons, "
+     "edges or points depending on the operation; override with component_type). parameters are the operator's own, e.g. extrude {length, inset, subdivs}, "
+     "bevel {ratio, nbsubdivs}, subdivide_polygon {subdivisions}. freeze (default true) bakes the operator so the mesh keeps no history. Returns counts before and after; "
+     "use xsi_mesh_info to find indices.",
+     obj({"target": {"type": "string"}, "operation": {"type": "string", "enum": sorted(MODEL_OPS)}, "indices": {}, "component_type": {"type": "string", "enum": ["polygon", "edge", "point"]},
+          "parameters": {"type": "object"}, "freeze": {"type": "boolean"}}, ["target", "operation"])),
+    ("xsi_object", "Object-level modeling: delete, duplicate (count), rename (new_name), parent, freeze, merge (names: 2+ meshes into one), boolean (names: [a, b], mode union|difference|intersection).",
+     obj({"action": {"type": "string", "enum": ["delete", "duplicate", "rename", "parent", "freeze", "merge", "boolean"]}, "target": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}},
+          "new_name": {"type": "string"}, "parent": {"type": "string"}, "count": {"type": "integer"}, "mode": {"type": "string", "enum": ["union", "difference", "intersection"]}}, ["action"])),
 ]
 
 
@@ -376,6 +651,13 @@ def call_tool(name, args):
         "xsi_select": lambda: (snippet(SELECT, args), 60.0),
         "xsi_scene_file": lambda: (snippet(SCENE_FILE, args), 300.0),
         "xsi_import_export": lambda: (snippet(TRANSFER, args), 600.0),
+        "xsi_create": lambda: (snippet(MODEL_COMMON + CREATE, args), 60.0),
+        "xsi_create_mesh": lambda: (snippet(MODEL_COMMON + CREATE_MESH, args), 60.0),
+        "xsi_mesh_info": lambda: (snippet(MODEL_COMMON + MESH_INFO, args), 60.0),
+        "xsi_transform": lambda: (snippet(MODEL_COMMON + TRANSFORM, args), 60.0),
+        "xsi_set_points": lambda: (snippet(MODEL_COMMON + SET_POINTS, args), 60.0),
+        "xsi_modify": lambda: (snippet(MODEL_COMMON + MODIFY % json.dumps(MODEL_OPS), args), 120.0),
+        "xsi_object": lambda: (snippet(MODEL_COMMON + OBJECT_OP, args), 120.0),
     }
     if name not in table:
         return tool_result("unknown tool " + name, error=True)

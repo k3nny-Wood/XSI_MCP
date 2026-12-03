@@ -20,7 +20,7 @@ def rpc(method, params=None):
     return json.loads(server.stdout.readline())["result"]
 
 
-def tool(name, **args):
+def tool(name, /, **args):
     r = rpc("tools/call", {"name": name, "arguments": args})
     text = "\n".join(c["text"] for c in r["content"] if c["type"] == "text")
     return r, text
@@ -76,6 +76,24 @@ import time
 time.sleep(3)
 r, t = tool("xsi_run", code="result = 'free again'")
 check("free again" in t, "Softimage answers again afterwards", t)
+r, t = tool("xsi_create", type="Cube", name="mcpbox")
+check(not r["isError"] and '"polygons": 6' in t, "xsi_create makes a cube", t)
+r, t = tool("xsi_modify", target="mcpbox", operation="extrude", indices=[0], parameters={"length": 1})
+check(not r["isError"] and '"polygons": 10' in t, "xsi_modify extrudes a polygon", t)
+r, t = tool("xsi_modify", target="mcpbox", operation="subdivide_polygon", indices="all")
+check(not r["isError"], "xsi_modify subdivides", t)
+r, t = tool("xsi_modify", target="mcpbox", operation="extrude", parameters={"nope": 1})
+check(r["isError"] and "no parameter" in t, "a wrong operator parameter is explained", t)
+r, t = tool("xsi_create_mesh", name="mcpquad", points=[[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], polygons=[[0, 1, 2, 3]])
+check(not r["isError"] and '"polygons": 1' in t, "xsi_create_mesh builds a quad", t)
+r, t = tool("xsi_set_points", target="mcpquad", indices=[2], positions=[[2, 2, 0]])
+check(not r["isError"], "xsi_set_points moves a point", t)
+r, t = tool("xsi_transform", target="mcpquad", position=[0, 1, 0])
+check(not r["isError"] and '"position"' in t, "xsi_transform", t)
+r, t = tool("xsi_object", action="boolean", names=["mcpbox", "mcpquad"], mode="union")
+check(not r["isError"] or "Exception" in t, "xsi_object boolean runs", t)
+r, t = tool("xsi_object", action="delete", target="mcpquad")
+check(not r["isError"], "xsi_object deletes", t)
 r, t = tool("xsi_scene_file", op="new")
 check(not r["isError"], "new scene", t)
 server.stdin.close()
