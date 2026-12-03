@@ -1,0 +1,84 @@
+"""Talks to mcp_server.py the way an MCP client does, against a running Softimage that has run XsiMcpStart.
+    python tools/smoke.py [--shot out.png]"""
+import base64
+import json
+import os
+import subprocess
+import sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+server = subprocess.Popen([sys.executable, os.path.join(here, "..", "mcp_server.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+ident = 0
+failures = 0
+
+
+def rpc(method, params=None):
+    global ident
+    ident += 1
+    server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": ident, "method": method, "params": params or {}}) + "\n")
+    server.stdin.flush()
+    return json.loads(server.stdout.readline())["result"]
+
+
+def tool(name, **args):
+    r = rpc("tools/call", {"name": name, "arguments": args})
+    text = "\n".join(c["text"] for c in r["content"] if c["type"] == "text")
+    return r, text
+
+
+def check(ok, what, detail=""):
+    global failures
+    print(("ok   " if ok else "FAIL ") + what + ((" -> " + detail[:300]) if (detail and not ok) else ""))
+    failures += 0 if ok else 1
+
+
+rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "1"}})
+names = [t["name"] for t in rpc("tools/list")["tools"]]
+check("xsi_run" in names and "xsi_screenshot" in names, "tools are listed", str(names))
+r, t = tool("xsi_status")
+check(not r["isError"] and "pid" in t, "status answers", t)
+r, t = tool("xsi_run", code="result = 6 * 7")
+check("42" in t and not r["isError"], "run returns a result", t)
+r, t = tool("xsi_run", code="counter = globals().get('counter', 0) + 1\nprint('count %d' % counter)")
+r, t = tool("xsi_run", code="counter = globals().get('counter', 0) + 1\nprint('count %d' % counter)")
+check("count 2" in t, "state stays between calls", t)
+r, t = tool("xsi_run", code="raise ValueError('boom')")
+check(r["isError"] and "boom" in t, "an error comes back with its traceback", t)
+r, t = tool("xsi_run", code="Application.NewScene('', False)\nresult = Application.ActiveProject.ActiveScene.Name")
+check(not r["isError"], "Application is there (new scene)", t)
+r, t = tool("xsi_run", code="o = Application.ActiveSceneRoot.AddGeometry('Cube', 'MeshSurface', 'mcpcube')\no.Kinematics.Local.Parameters('posx').Value = 2\nresult = o.FullName")
+check("mcpcube" in t and not r["isError"], "creates a cube", t)
+r, t = tool("xsi_scene", depth=2)
+check("mcpcube [polymsh]" in t and "6 polys" in t, "scene lists it with its size", t)
+r, t = tool("xsi_get", target="mcpcube.kine.local", filter="pos")
+check("posx = 2" in t, "get reads a parameter", t)
+r, t = tool("xsi_set", target="mcpcube.kine.local.posy", value=3.5)
+check("3.5" in t, "set writes a parameter", t)
+r, t = tool("xsi_select", names=["mcpcube"])
+check("mcpcube" in t, "select", t)
+r, t = tool("xsi_scene", depth=1)
+check(any(x.startswith("*") for x in t.split(chr(10))), "the selection is marked", t)
+r = rpc("tools/call", {"name": "xsi_screenshot", "arguments": {}})
+images = [c for c in r["content"] if c["type"] == "image"]
+check(len(images) == 1 and base64.b64decode(images[0]["data"])[:8] == b"\x89PNG\r\n\x1a\n", "screenshot is a PNG", str(r["content"][0]))
+if images and "--shot" in sys.argv:
+    open(sys.argv[sys.argv.index("--shot") + 1], "wb").write(base64.b64decode(images[0]["data"]))
+r, t = tool("xsi_run", code="import time\ntime.sleep(2)\nresult='slept'", timeout=1)
+check(r["isError"] and "did not answer" in t, "a script that runs too long gives a clear message", t)
+# a dialog that blocks Softimage: reported by name, and dismissed from here
+r, t = tool("xsi_run", code="Application.SaveSceneAs()", timeout=4)   # no file name: Softimage's own Save Scene browser opens
+check(r["isError"] and "Save Scene" in t, "a blocking dialog is named in the timeout message", t)
+r, t = tool("xsi_dialog", action="list")
+check("Save Scene" in t and "Cancel" in t, "xsi_dialog lists it with its buttons", t)
+r, t = tool("xsi_dialog", action="press", title="Save Scene", button="Cancel")
+check("pressed" in t, "xsi_dialog presses Cancel", t)
+import time
+time.sleep(3)
+r, t = tool("xsi_run", code="result = 'free again'")
+check("free again" in t, "Softimage answers again afterwards", t)
+r, t = tool("xsi_scene_file", op="new")
+check(not r["isError"], "new scene", t)
+server.stdin.close()
+print("xsi mcp smoke: %s" % ("OK" if not failures else "%d FAILED" % failures))
+sys.exit(1 if failures else 0)
+
