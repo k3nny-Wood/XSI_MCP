@@ -15,6 +15,8 @@ import threading
 import time
 import zlib
 
+import xsi_extra
+
 PROTOCOL = "2024-11-05"
 MAX_TEXT = 60000
 
@@ -438,6 +440,39 @@ def png_bytes(width, height, bgra):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
 
 
+def render_image(info):
+    """PNG bytes of the file xsi_render wrote (PNG as is; 24/32-bit BMP converted), or None."""
+    import glob
+    resolved = str(info.get("resolved", ""))
+    candidates = [resolved] + sorted(glob.glob(os.path.splitext(resolved)[0] + "*"), key=os.path.getmtime, reverse=True) if resolved else []
+    for path in candidates:
+        try:
+            if not os.path.isfile(path):
+                continue
+            data = open(path, "rb").read()
+            if data[:8] == b"\x89PNG\r\n\x1a\n":
+                return data
+            if data[:2] == b"BM":
+                offset, = struct.unpack_from("<I", data, 10)
+                width, height, planes, bits = struct.unpack_from("<iiHH", data, 18)
+                if bits in (24, 32):
+                    flip = height > 0
+                    height = abs(height)
+                    bpp = bits // 8
+                    stride = (width * bpp + 3) // 4 * 4
+                    out = bytearray(width * height * 4)
+                    for y in range(height):
+                        src = (height - 1 - y if flip else y) * stride + offset
+                        for x in range(width):
+                            b, g, r = data[src + x * bpp], data[src + x * bpp + 1], data[src + x * bpp + 2]
+                            i = (y * width + x) * 4
+                            out[i], out[i + 1], out[i + 2], out[i + 3] = b, g, r, 255
+                    return png_bytes(width, height, bytes(out))
+        except Exception:
+            continue
+    return None
+
+
 def capture_window(pid):
     """PNG bytes of Softimage's main window (PrintWindow: only that window's own pixels), or a message."""
     from ctypes import wintypes as W
@@ -669,6 +704,7 @@ TOOLS = [
      obj({"action": {"type": "string", "enum": ["delete", "duplicate", "rename", "parent", "freeze", "merge", "boolean"]}, "target": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}},
           "new_name": {"type": "string"}, "parent": {"type": "string"}, "count": {"type": "integer"}, "mode": {"type": "string", "enum": ["union", "difference", "intersection"]}}, ["action"])),
 ]
+TOOLS += xsi_extra.TOOLS
 
 
 def tool_result(text, image=None, error=False):
@@ -730,6 +766,15 @@ def call_tool(name, args):
         "xsi_modify": lambda: (snippet(MODEL_COMMON + MODIFY % json.dumps(MODEL_OPS), args), 120.0),
         "xsi_object": lambda: (snippet(MODEL_COMMON + OBJECT_OP, args), 120.0),
     }
+    extra = xsi_extra.build(name, args)
+    if extra is not None:
+        reply = run_code(extra[0], extra[1], False)
+        if not reply.get("ok") and "did not answer" in str(reply.get("error", "")):
+            reply["error"] += stuck_report() + dialogs_note()
+        image = None
+        if name == "xsi_render" and reply.get("ok"):
+            image = render_image(reply.get("result") or {})
+        return tool_result(text_of(reply), image, error=not reply.get("ok"))
     if name not in table:
         return tool_result("unknown tool " + name, error=True)
     code, timeout = table[name]()

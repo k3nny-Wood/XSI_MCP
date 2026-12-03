@@ -32,6 +32,16 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_transform` / `xsi_set_points` | set or offset position, rotation, scale (local or global); move mesh points |
 | `xsi_modify` | topology operators on components: extrude, extrude_axis, bevel, subdivide_polygon, subdivide_edge, split_edge, split_polygon, delete, weld, bridge, triangulate, quadrangulate. Operator parameters are passed by name; the operator is frozen by default |
 | `xsi_object` | delete, duplicate, rename, parent, freeze, merge meshes, boolean union / difference / intersection (the result is on the first object; the second stays) |
+| `xsi_cancel` | press Esc in Softimage: ends a pick session or other prompt that is holding up requests (a timed-out request does this by itself) |
+| `xsi_undo` | undo / redo steps; every `xsi_run` script and modeling tool is one undo step |
+| `xsi_material` | create (Phong, Lambert, ...), set colour / specular / shininess / reflectivity / transparency, image texture as diffuse, assign to objects |
+| `xsi_light` / `xsi_camera` / `xsi_view` | point / spot / infinite lights (colour, intensity, cone, aim at an object); cameras (fov, aim); frame, display mode, view camera |
+| `xsi_render` | render the current frame of the Default pass to PNG and return the image |
+| `xsi_curve` | NURBS curves from points or primitives, revolve (around world Y), extrude, loft |
+| `xsi_components` | select polygons / edges / points, make or list clusters |
+| `xsi_animate` | key / remove / list keys on parameters, current frame, frame range |
+| `xsi_constrain` / `xsi_group` / `xsi_chain` / `xsi_symmetry` | constraints, groups, bone chains, mirrored copies |
+| `xsi_find` / `xsi_command_info` / `xsi_project` | find objects by pattern and type, look up commands and their arguments, scene overview |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).
@@ -43,7 +53,9 @@ Anything else is a script: `xsi_run` reaches the whole Softimage object model an
 * Security: the server listens on 127.0.0.1 only, on a random port, and every request carries a token from `%APPDATA%\XsiMcp\server.json` (`XSIMCP_DIR` moves it). A program of the same Windows user that can read that file can run code in Softimage: that is the point, and why it is off until `XsiMcpStart`.
 * Softimage loads a plugin file more than once and drops the first copy, so the server lives in one object kept on `sys` (see the comment at the top of `XsiMcp.py`).
 * `SaveSceneAs` with a read-only project (Softimage's sample project) opens its own Save browser: use a project you can write to.
-* Not built yet: undo grouping per request, a log tail, per-tool dedicated material / ICE / render helpers, VBScript or JScript in `xsi_run` (Python only), streaming progress.
+* **Pick sessions**: a command that opens an interactive pick (e.g. `AssignMaterial`) blocks that request while Softimage keeps running its timer; `xsi_status` shows what is running, `xsi_cancel` presses Esc. Prefer commands with explicit targets (`SIAssignMaterial`).
+* `Application.LogMessage` calls made by a script are returned with its output (a `LOG` section); scripts run as one undo step.
+* Not built yet: ICE, render pass editing, VBScript or JScript in `xsi_run` (Python only), streaming progress.
 
 ## Test
 
