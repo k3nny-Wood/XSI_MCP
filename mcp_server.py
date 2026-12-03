@@ -11,6 +11,7 @@ import os
 import socket
 import struct
 import sys
+import threading
 import time
 import zlib
 
@@ -55,8 +56,8 @@ def call(op, timeout=60.0, **fields):
         return {"ok": False, "error": "could not reach Softimage (%s). It may have closed: %s" % (e, NOT_RUNNING)}
 
 
-def run_code(code, timeout=60.0):
-    return call("run", timeout=timeout, code=code)
+def run_code(code, timeout=60.0, undo=False):
+    return call("run", timeout=timeout, code=code, undo=undo)
 
 
 def args_header(args):
@@ -71,6 +72,8 @@ def text_of(reply):
         parts.append("ERROR: " + str(reply.get("error", "failed")))
     if reply.get("output"):
         parts.append(reply["output"].rstrip())
+    if reply.get("log"):
+        parts.append("LOG (Application.LogMessage):" + chr(10) + chr(10).join("  " + l for l in reply["log"]))
     if "result" in reply:
         r = reply["result"]
         parts.append(r if isinstance(r, str) else json.dumps(r, indent=1))
@@ -542,6 +545,58 @@ def press(pid, title, button):
     return "no such dialog open"
 
 
+def main_window(pid):
+    """The handle of Softimage's main window, or None."""
+    from ctypes import wintypes as W
+    u = ctypes.windll.user32
+    proc = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    found = []
+
+    def top(h, _):
+        owner = W.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        if owner.value == pid and u.IsWindowVisible(h):
+            buffer = ctypes.create_unicode_buffer(200)
+            u.GetWindowTextW(h, buffer, 200)
+            if buffer.value.startswith("Autodesk Softimage"):
+                found.append(h)
+        return True
+    u.EnumWindows(proc(top), 0)
+    return found[0] if found else None
+
+
+def post_escape(pid):
+    """Presses Esc in Softimage's main window (ends a pick session without moving the mouse or needing focus). True if sent."""
+    h = main_window(pid)
+    if h is None:
+        return False
+    u = ctypes.windll.user32
+    u.PostMessageW(h, 0x0100, 0x1B, 0x00010001)   # WM_KEYDOWN VK_ESCAPE
+    u.PostMessageW(h, 0x0101, 0x1B, 0xC0010001)   # WM_KEYUP
+    return True
+
+
+def stuck_report(auto_cancel=True):
+    """After a request timed out: is a script still running while Softimage keeps answering its timer (a pick session or another
+    modal command)? If so press Esc once. Returns a sentence for the error message."""
+    r = call("ping", timeout=5)
+    if not r.get("ok"):
+        return ""
+    running = r.get("running") or []
+    if not running:
+        return ""
+    note = " Still running in Softimage: " + "; ".join("'%s' for %.0f s" % (j.get("code", ""), j.get("seconds", 0)) for j in running) + "."
+    if r.get("idle_seconds", 99) > 2:
+        return note + " Softimage is not answering its timer, so it is busy with a long operation or a dialog (see xsi_dialog)."
+    if auto_cancel and post_escape(int(r["pid"])):
+        time.sleep(2.5)
+        again = call("ping", timeout=5)
+        if again.get("ok") and not again.get("running"):
+            return note + " Softimage was waiting for input (a pick session?): I pressed Esc and it is free again, so the command did not complete."
+        return note + " I pressed Esc but it is still running."
+    return note + " Softimage keeps answering, so it is probably waiting for a pick: xsi_cancel presses Esc."
+
+
 def dialogs_note():
     """A sentence about open dialogs, for an error message (empty when there are none or Softimage cannot be found)."""
     config = load_config()
@@ -568,7 +623,10 @@ TOOLS = [
     ("xsi_run", "Run Python code inside Softimage (2015 SP2, Python 2.7 syntax) on its main thread. `Application`, `XSIFactory`, `XSIMath`, `XSIUtils`, `c` "
      "(win32com constants), `json` and `os` are defined. print() output is returned; assign `result` to return a value (JSON-able). "
      "State persists between calls (variables stay). Example: result = [o.Name for o in Application.ActiveSceneRoot.Children]",
-     obj({"code": {"type": "string"}, "timeout": {"type": "number", "description": "seconds to wait (default 60)"}}, ["code"])),
+     obj({"code": {"type": "string"}, "timeout": {"type": "number", "description": "seconds to wait (default 60)"},
+          "undo": {"type": "boolean", "description": "make the whole script one undo step (default true; not used when the code opens or creates a scene)"}}, ["code"])),
+    ("xsi_cancel", "Press Esc in Softimage: ends a pick session or other interactive prompt that a command started and that is holding up requests. "
+     "(A request that times out while Softimage keeps answering does this by itself.)", obj({})),
     ("xsi_scene", "The scene tree: names, types, mesh sizes; `*` marks selected objects.",
      obj({"root": {"type": "string", "description": "full name of the object to start at (default: scene root)"}, "depth": {"type": "integer", "description": "levels shown (default 3)"}})),
     ("xsi_get", "Read the parameters of an object, property or shader (name = value).",
@@ -627,6 +685,10 @@ def call_tool(name, args):
             return tool_result(r.get("error", "no answer"), error=True)
         idle = r.get("idle_seconds", 0)
         note = "" if idle < 3 else "  WARNING: the main thread has not looked at requests for %.0f s: a dialog may be open." % idle
+        busy = r.get("running") or []
+        if busy:
+            note += "  Running now: " + "; ".join("'%s' for %.0f s" % (j.get("code", ""), j.get("seconds", 0)) for j in busy) + (
+                ". Softimage still answers its timer, so if this has gone on for a while it is probably waiting for a pick: use xsi_cancel." if idle < 2 else ".")
         return tool_result("Softimage pid %s, main thread idle for %.1f s, %s queued, %s done.%s" % (r.get("pid"), idle, r.get("queued"), r.get("done"), note))
     if name == "xsi_dialog":
         config = load_config()
@@ -637,6 +699,15 @@ def call_tool(name, args):
             return tool_result(press(pid, args.get("title", ""), args.get("button", "Cancel")))
         found = open_dialogs(pid)
         return tool_result("\n".join("'%s'  buttons: %s" % (d["title"], ", ".join(d["buttons"])) for d in found) or "no dialog is open")
+    if name == "xsi_cancel":
+        r = call("ping", timeout=5)
+        if not r.get("ok"):
+            return tool_result(r.get("error", "no answer"), error=True)
+        before = r.get("running") or []
+        sent = post_escape(int(r["pid"]))
+        time.sleep(2.0)
+        after = call("ping", timeout=5).get("running") or []
+        return tool_result(("Esc sent. " if sent else "Softimage's window was not found. ") + "%d script(s) were running, %d still running." % (len(before), len(after)))
     if name == "xsi_screenshot":
         r = call("ping", timeout=5)
         if not r.get("ok"):
@@ -662,17 +733,24 @@ def call_tool(name, args):
     if name not in table:
         return tool_result("unknown tool " + name, error=True)
     code, timeout = table[name]()
-    reply = run_code(code, timeout)
+    undo = False
+    if name == "xsi_run":
+        undo = bool(args.get("undo", True)) and not any(w in code for w in ("NewScene", "OpenScene", "SaveScene", "Quit", "Exit"))
+    reply = run_code(code, timeout, undo)
     if not reply.get("ok") and "did not answer" in str(reply.get("error", "")):
-        reply["error"] += dialogs_note()
+        reply["error"] += stuck_report() + dialogs_note()
     return tool_result(text_of(reply), error=not reply.get("ok"))
 
 
 # ---- JSON-RPC over stdio -----------------------------------------------------------------------------------------------------------
 
+_send_lock = threading.Lock()
+
+
 def send(message):
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
+    with _send_lock:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
 
 
 def handle(message):
@@ -688,11 +766,14 @@ def handle(message):
         send({"jsonrpc": "2.0", "id": ident, "result": {"tools": [{"name": n, "description": d, "inputSchema": s} for n, d, s in TOOLS]}})
     elif method == "tools/call":
         params = message.get("params", {})
-        try:
-            result = call_tool(params.get("name", ""), params.get("arguments") or {})
-        except Exception as e:   # a bad call must not end the server
-            result = tool_result("tool failed: %r" % (e,), error=True)
-        send({"jsonrpc": "2.0", "id": ident, "result": result})
+
+        def work():   # on a thread of its own: a call that waits for Softimage must not hold up xsi_cancel or xsi_status
+            try:
+                result = call_tool(params.get("name", ""), params.get("arguments") or {})
+            except Exception as e:   # a bad call must not end the server
+                result = tool_result("tool failed: %r" % (e,), error=True)
+            send({"jsonrpc": "2.0", "id": ident, "result": result})
+        threading.Thread(target=work, daemon=True).start()
     elif ident is not None:
         send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "method not found: %s" % method}})
 

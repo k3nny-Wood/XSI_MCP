@@ -47,6 +47,34 @@ class Server(object):
         self.last_pump = time.time()
         self.env = {}
         self.pumps = 0
+        self.jobs = []   # jobs being executed now (a pick session or other modal command keeps one here while the timer still runs)
+        self.log = []       # messages sent with Application.LogMessage by the script being executed
+
+        server = self
+
+        class AppProxy(object):
+            """Stands in for Application inside scripts: LogMessage is recorded and returned to the caller, everything else passes through."""
+            def __init__(self, app):
+                object.__setattr__(self, "_app", app)
+
+            def LogMessage(self, message="", severity=None):
+                names = {1: "FATAL", 2: "ERROR", 4: "WARNING", 8: "INFO", 16: "VERBOSE", 32: "COMMENT"}
+                try:
+                    level = names.get(int(severity), "INFO") if severity is not None else "INFO"
+                except Exception:
+                    level = "INFO"
+                server.log.append("%s: %s" % (level, message))
+                if severity is None:
+                    return self._app.LogMessage(message)
+                return self._app.LogMessage(message, severity)
+
+            def __getattr__(self, name):
+                return getattr(self._app, name)
+
+            def __setattr__(self, name, value):
+                setattr(self._app, name, value)
+
+        self.AppProxy = AppProxy
 
     # -- files
     def directory(self):
@@ -155,10 +183,12 @@ class Server(object):
             return {"ok": False, "error": "bad token"}
         op = request.get("op")
         if op == "ping":   # answered here, so it works while the main thread is busy: how long since it last looked at the queue
-            return {"ok": True, "pid": self.os.getpid(), "idle_seconds": round(self.time.time() - self.last_pump, 1), "queued": len(self.queue), "done": self.done}
+            now = self.time.time()
+            return {"ok": True, "pid": self.os.getpid(), "idle_seconds": round(now - self.last_pump, 1), "queued": len(self.queue), "done": self.done,
+                    "running": [{"seconds": round(now - j["began"], 1), "code": j["code"].strip().splitlines()[0][:100] if j["code"].strip() else ""} for j in list(self.jobs)]}
         if op != "run":
             return {"ok": False, "error": "unknown op %r" % op}
-        job = {"code": request.get("code", ""), "event": self.threading.Event(), "reply": None, "cancelled": False, "started": False}
+        job = {"code": request.get("code", ""), "event": self.threading.Event(), "reply": None, "cancelled": False, "started": False, "undo": bool(request.get("undo", False)), "began": 0}
         with self.lock:
             self.queue.append(job)
         timeout = float(request.get("timeout", 60))
@@ -176,21 +206,44 @@ class Server(object):
         self.sys.stdout = self.sys.stderr = out
         reply = {"ok": True}
         began = self.time.time()
+        job["began"] = began
         env.pop("result", None)
+        real = env.get("Application")
+        mark = len(self.log)
+        undo = job.get("undo") and real is not None
+        self.jobs.append(job)
+        if real is not None and not isinstance(real, self.AppProxy):
+            env["Application"] = self.AppProxy(real)
         try:
-            exec(compile(job["code"], "<xsimcp>", "exec"), env)
-            if "result" in env:
+            if undo:
                 try:
-                    reply["result"] = self.json.loads(self.json.dumps(env["result"], default=str))
+                    real.BeginUndo("MCP script")
                 except Exception:
-                    reply["result"] = str(env["result"])
+                    undo = False
+            try:
+                exec(compile(job["code"], "<xsimcp>", "exec"), env)
+                if "result" in env:
+                    try:
+                        reply["result"] = self.json.loads(self.json.dumps(env["result"], default=str))
+                    except Exception:
+                        reply["result"] = str(env["result"])
+            finally:
+                if undo:
+                    try:
+                        real.EndUndo()
+                    except Exception:
+                        pass
         except Exception:
             reply["ok"] = False
             reply["error"] = self.traceback.format_exc()
         finally:
             self.sys.stdout, self.sys.stderr = old
+            if job in self.jobs:
+                self.jobs.remove(job)
         text = out.getvalue()
-        reply["output"] = text if len(text) <= self.MAX_OUTPUT else text[:self.MAX_OUTPUT] + "\n[output cut at %d characters]" % self.MAX_OUTPUT
+        reply["output"] = text if len(text) <= self.MAX_OUTPUT else text[:self.MAX_OUTPUT] + chr(10) + "[output cut at %d characters]" % self.MAX_OUTPUT
+        reply["log"] = self.log[mark:][:200]
+        del self.log[mark:]
         reply["seconds"] = round(self.time.time() - began, 3)
         return reply
 
