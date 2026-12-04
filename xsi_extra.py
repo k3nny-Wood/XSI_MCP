@@ -458,6 +458,29 @@ elif action == "node":   # a single ICE node by preset name (e.g. TurbulenceNode
 elif action == "connect":   # input_port <- output_port, full port names
     Application.ConnectICENodes(ARGS["input_port"], ARGS["output_port"])
     result = "connected"
+elif action == "get_data":   # a Get Data node reading an attribute (self.PointPosition, sph.PointPosition...); returns its output port
+    gd = Application.AddICENode("GetDataNode", ARGS["tree"])
+    Application.SetValue(str(gd) + ".reference", ARGS["attribute"])
+    result = {"node": str(gd), "output_port": str(gd) + ".value"}
+elif action == "set_data":   # writes the value from output_port into an attribute, and hooks the writer to the tree
+    tr = Application.Dictionary.GetObject(ARGS["tree"])
+    f = os.path.join(Application.InstallationPath(K.siFactoryPath), "Data", "Compounds", "Set Data.xsicompound")
+    undo_begin("MCP ice")
+    try:
+        node = str(Application.AddICECompoundNode(f, tr.FullName))
+        Application.SetValue(node + ".Reference", ARGS["attribute"])
+        Application.ConnectICENodes(node + ".Value", ARGS["output_port"])
+        free = None
+        for p in tr.InputPorts:
+            if not p.IsConnected:
+                free = p.FullName
+                break
+        if free is None:   # every port is taken: add one to the tree's root
+            free = str(Application.AddPortToICENode(tr.InputPorts(tr.InputPorts.Count - 1).FullName, 1))
+        Application.ConnectICENodes(free, node + ".Execute")
+    finally:
+        undo_end()
+    result = node
 elif action == "tree":   # make an (empty) ICE tree on the target
     result = str(Application.ApplyOp("ICETree", ARGS["target"]))
 else:
@@ -522,10 +545,10 @@ TOOLS = [
     ("xsi_ice", "ICE (compounds are the practical way). action: list (query = part of a compound name, e.g. turbulize, emit, force), apply (compound, target: put a compound such as "
      "'Turbulize Mesh' on the object's ICE tree), particles (target = emitting object, compound default 'Emit from Surface': makes a new point cloud wired to the target; step frames from 1 to simulate), bind (operator, port, object: connect an object to a compound's input port), add (compound, target = point cloud: e.g. a force or "
      "'Set Color'), params (target: parameters of its compounds, change them with xsi_set), info (trees and nodes), remove (operator = full name of the compound operator), "
-     "tree / node / connect for hand-built trees (node preset like TurbulenceNode, ports as full names; Set Data inputs cannot be connected this way: use a compound).",
-     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "connect"]}, "target": {"type": "string"}, "compound": {"type": "string"},
+     "hand-built trees: tree (make an empty tree on target), node (tree, preset such as TurbulenceNode, MultiplyByScalarNode, AddNode; ports are node.port names, inspect with info; change values with xsi_set), get_data (tree, attribute e.g. self.PointPosition: returns an output port), connect (input_port, output_port, full names; a port that is already connected errors), set_data (tree, attribute, output_port: writes that value to the attribute and attaches it to the tree)",
+     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect"]}, "target": {"type": "string"}, "compound": {"type": "string"},
          "query": {"type": "string"}, "operator": {"type": "string"}, "tree": {"type": "string"}, "preset": {"type": "string"}, "input_port": {"type": "string"}, "output_port": {"type": "string"},
-         "input": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
+         "input": {"type": "string"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
 
