@@ -42,7 +42,7 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_animate` | key / remove / list keys on parameters, current frame, frame range |
 | `xsi_constrain` / `xsi_group` / `xsi_chain` / `xsi_symmetry` | constraints, groups, bone chains, mirrored copies |
 | `xsi_find` / `xsi_command_info` / `xsi_project` | find objects by pattern and type, look up commands and their arguments, scene overview |
-| `xsi_ice` | ICE through compounds: list / apply (e.g. Turbulize Mesh), particles (a point cloud emitting from an object, wired up), add forces and other compounds, bind an object to a compound's input, list node parameters (change them with `xsi_set`), hand-built trees: tree, node, get_data, connect, set_data (Get Data -> math nodes -> Set Data on any attribute) |
+| `xsi_ice` | ICE: compounds (list, apply, add, bind, params, mute, remove), particles (an emitting point cloud, wired up) with simulate / sim_state, hand-built trees (tree, node, get_data, set_data, connect, disconnect, ports, delete_node, clean, graph, comment), compounds (create, explode, properties, expose ports, export, add), custom attributes (add / remove / rename / list), read attribute data, transfer / promote trees |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).

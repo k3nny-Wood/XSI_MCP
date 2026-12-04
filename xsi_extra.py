@@ -481,6 +481,123 @@ elif action == "set_data":   # writes the value from output_port into an attribu
     finally:
         undo_end()
     result = node
+elif action == "graph":   # the whole tree: nodes, their ports, what feeds each connected input
+    tr = Application.Dictionary.GetObject(ARGS["tree"])
+    out = []
+    for n in tr.Nodes:
+        ports = []
+        for p in n.InputPorts:
+            e = {"port": p.Name}
+            if p.IsConnected:
+                try:
+                    e["from"] = [str(x) for x in p.ConnectedPorts]
+                except Exception:
+                    e["from"] = "connected"
+            ports.append(e)
+        out.append({"node": n.FullName, "kind": n.Name, "inputs": ports, "outputs": [p.Name for p in n.OutputPorts]})
+    result = {"tree": tr.FullName, "root_ports": [{"port": p.Name, "from": [str(x) for x in p.ConnectedPorts] if p.IsConnected else None} for p in tr.InputPorts], "nodes": out}
+elif action == "disconnect":
+    Application.DisconnectICENodePort(ARGS["port"])
+    result = "disconnected " + ARGS["port"]
+elif action == "add_port":   # another port on a node (array / group nodes, the tree root)
+    result = str(Application.AddPortToICENode(ARGS["port"], int(ARGS.get("location", 1))))
+elif action == "remove_port":
+    Application.RemovePortFromICENode(ARGS["port"])
+    result = "removed " + ARGS["port"]
+elif action == "delete_node":
+    Application.DeleteObj(ARGS["node"])
+    result = "deleted " + ARGS["node"]
+elif action == "clean":   # remove nodes nothing is connected to
+    Application.CleanDisconnectedICENodes(ARGS["tree"])
+    result = "cleaned"
+elif action == "mute":
+    Application.SetValue(ARGS["operator"] + ".mute", bool(ARGS.get("on", True)))   # operators (compounds applied with apply / add); plain nodes have no mute
+    result = "ok"
+elif action == "comment":
+    result = str(Application.CreateICENodeComment(ARGS["tree"]))
+elif action == "compound_create":   # wrap nodes (names) in a new compound
+    undo_begin("MCP ice")
+    try:
+        result = str(Application.CreateICECompoundNode(",".join(names(ARGS["nodes"])), ARGS.get("name", "Compound")))
+    finally:
+        undo_end()
+elif action == "compound_add":   # an installed or exported compound as a node in a tree (compound name or path)
+    result = str(Application.AddICECompoundNode(compound_path(ARGS["compound"]), ARGS["tree"]))
+elif action == "explode":
+    Application.ExplodeICECompoundNode(ARGS["compound"])
+    result = "exploded " + ARGS["compound"]
+elif action == "compound_props":   # name, category, tasks, author, description of a compound
+    Application.EditICECompoundProperties(ARGS["compound"], ARGS.get("name", ""), ARGS.get("category", ""), ARGS.get("tasks", ""), ARGS.get("author", ""), ARGS.get("description", ""))
+    result = "ok"
+elif action == "compound_export":   # saves the compound as .xsicompound in an existing directory
+    d = ARGS["directory"].replace("/", chr(92))
+    if not os.path.isdir(d):
+        os.makedirs(d)
+    result = str(Application.ExportICECompoundNode(ARGS["compound"], "", d, ARGS.get("name", ""), ARGS.get("version", "1.0"), bool(ARGS.get("private", False))))
+elif action == "expose":   # expose a node parameter on its compound as a port
+    result = str(Application.AddExposedParamToICECompoundNode(ARGS["parameter"], ARGS["compound"], None, ARGS.get("name", "")))
+elif action == "attribute":   # custom (static) attributes: add / remove / rename / always_evaluated / list
+    o = ARGS["target"]
+    TYPES = {"bool": 1, "integer": 2, "scalar": 4, "vector2": 8, "vector3": 16, "vector4": 32, "quaternion": 64, "matrix44": 128, "color": 512, "location": 2048, "rotation": 16384, "shape": 32768}
+    CONTEXT = {"singleton": 1, "point": 2, "edge": 4, "polygon": 8, "component": 2}
+    op = ARGS.get("operation", "list")
+    def num(table, v, default):
+        return table.get(str(v).lower(), v if isinstance(v, int) else default) if v is not None else default
+    if op == "add":
+        Application.AddStaticICEAttribute(o, ARGS["name"], num(TYPES, ARGS.get("type"), 4), num(CONTEXT, ARGS.get("context"), 2), 2 if ARGS.get("array") else 1)
+        result = "added " + ARGS["name"]
+    elif op == "remove":
+        Application.RemoveStaticICEAttribute(o, ARGS["name"])
+        result = "removed"
+    elif op == "rename":
+        Application.RenameStaticICEAttribute(o, ARGS["name"], ARGS["new_name"])
+        result = "renamed"
+    elif op == "always_evaluated":
+        Application.ToggleICEAttributeAlwaysEvaluated(o, ARGS["name"])
+        result = "toggled"
+    else:
+        q = (ARGS.get("query") or "").lower()
+        inv = dict((v, k) for k, v in TYPES.items())
+        cx = {1: "singleton", 2: "point", 4: "edge", 8: "polygon", 16: "point/polygon corner", 32: "subset"}
+        result = [{"name": a.Name, "type": inv.get(a.DataType, a.DataType), "context": cx.get(a.ContextType, a.ContextType), "array": a.StructureType == 2}
+                  for a in find(o).ActivePrimitive.ICEAttributes if q in a.Name.lower() and (ARGS.get("all") or not a.Name.startswith("__"))][:int(ARGS.get("limit", 120))]
+elif action == "sim_state":   # store (frame) or clear the initial state of a simulated cloud
+    if ARGS.get("clear"):
+        Application.RemoveICESimInitState(ARGS["target"])
+    else:
+        Application.SetICESimInitState(ARGS["target"], float(ARGS.get("frame", 1)))
+    result = "ok"
+elif action == "transfer":   # move an ICE operator onto another object
+    Application.TransferICETree(ARGS["operator"], ARGS["to"], int(ARGS.get("mode", 0)), bool(ARGS.get("branch", False)))
+    result = "ok"
+elif action == "promote":   # turn the tree's branch into its own operator
+    result = str(Application.PromoteICETree(ARGS["operator"]))
+elif action == "simulate":   # step the frames (default 1..end) so a simulation runs; reports the point count per step
+    o = find(ARGS["target"])
+    a, b = int(ARGS.get("start", 1)), int(ARGS.get("end", 20))
+    counts = []
+    Application.SetValue("PlayControl.Current", a)
+    for f in range(a, b + 1):
+        Application.SetValue("PlayControl.Current", f)
+        counts.append(o.ActivePrimitive.Geometry.Points.Count)
+    result = {"frames": [a, b], "points_per_frame": counts}
+elif action == "read":   # the values of an ICE attribute (first `limit`)
+    o = find(ARGS["target"])
+    at = o.ActivePrimitive.ICEAttributes.GetItem(ARGS["attribute"])
+    data = at.DataArray
+    limit = int(ARGS.get("limit", 20))
+    vals = []
+    for v in list(data)[:limit]:
+        try:
+            if hasattr(v, "X"):
+                vals.append([round(v.X, 4), round(v.Y, 4), round(v.Z, 4)] + ([round(v.W, 4)] if hasattr(v, "W") else []))
+            elif hasattr(v, "Red"):
+                vals.append([round(v.Red, 4), round(v.Green, 4), round(v.Blue, 4), round(v.Alpha, 4)])
+            else:
+                vals.append(round(v, 4) if isinstance(v, float) else v)
+        except Exception:
+            vals.append(str(v))
+    result = {"attribute": at.Name, "count": len(data), "values": vals}
 elif action == "tree":   # make an (empty) ICE tree on the target
     result = str(Application.ApplyOp("ICETree", ARGS["target"]))
 else:
@@ -545,10 +662,14 @@ TOOLS = [
     ("xsi_ice", "ICE (compounds are the practical way). action: list (query = part of a compound name, e.g. turbulize, emit, force), apply (compound, target: put a compound such as "
      "'Turbulize Mesh' on the object's ICE tree), particles (target = emitting object, compound default 'Emit from Surface': makes a new point cloud wired to the target; step frames from 1 to simulate), bind (operator, port, object: connect an object to a compound's input port), add (compound, target = point cloud: e.g. a force or "
      "'Set Color'), params (target: parameters of its compounds, change them with xsi_set), info (trees and nodes), remove (operator = full name of the compound operator), "
-     "hand-built trees: tree (make an empty tree on target), node (tree, preset such as TurbulenceNode, MultiplyByScalarNode, AddNode; ports are node.port names, inspect with info; change values with xsi_set), get_data (tree, attribute e.g. self.PointPosition: returns an output port), connect (input_port, output_port, full names; a port that is already connected errors), set_data (tree, attribute, output_port: writes that value to the attribute and attaches it to the tree)",
-     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect"]}, "target": {"type": "string"}, "compound": {"type": "string"},
+     "hand-built trees: tree (make an empty tree on target), node (tree, preset such as TurbulenceNode, MultiplyByScalarNode, AddNode; ports are node.port names, inspect with info; change values with xsi_set), get_data (tree, attribute e.g. self.PointPosition: returns an output port), connect (input_port, output_port, full names; a port that is already connected errors), set_data (tree, attribute, output_port: writes that value to the attribute and attaches it to the tree). "
+     "More: graph (tree: nodes, ports, what feeds each input), disconnect / add_port / remove_port (port), delete_node (node), clean (tree: drop unconnected nodes), mute (operator, on: a compound operator), comment (tree), "
+     "compound_create (nodes[], name), compound_add (compound name or path, tree), explode (compound), compound_props (compound, name, category, tasks, author, description), compound_export (compound, directory, name, version), "
+     "expose (parameter, compound, name), attribute (target, operation list|add|remove|rename|always_evaluated, name, type bool|integer|scalar|vector3|color|location|rotation|shape, context point|edge|polygon|singleton, array), "
+     "sim_state (target, frame, or clear), transfer (operator, to), promote (operator), simulate (target cloud, start, end: steps frames, returns the point count per frame), read (target, attribute, limit: attribute values).",
+     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect", "graph", "disconnect", "add_port", "remove_port", "delete_node", "clean", "mute", "comment", "compound_create", "compound_add", "explode", "compound_props", "compound_export", "expose", "attribute", "sim_state", "transfer", "promote", "simulate", "read"]}, "target": {"type": "string"}, "compound": {"type": "string"},
          "query": {"type": "string"}, "operator": {"type": "string"}, "tree": {"type": "string"}, "preset": {"type": "string"}, "input_port": {"type": "string"}, "output_port": {"type": "string"},
-         "input": {"type": "string"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
+         "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": "array", "items": {"type": "string"}}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
 
