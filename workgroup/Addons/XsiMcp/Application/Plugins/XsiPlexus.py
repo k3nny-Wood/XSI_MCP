@@ -106,10 +106,15 @@ def plexus_positions(frame, n, lines, dist, speed, spread, size, width, seed):
 
 def PlexusOp_Update(ctx):
     try:
-        values = plexus_positions(Application.Dictionary.GetObject("PlayControl.Current").Value, int(ctx.GetParameterValue("Nodes")), int(ctx.GetParameterValue("MaxLines")),
-                                  ctx.GetParameterValue("Distance"), ctx.GetParameterValue("Speed"), ctx.GetParameterValue("Spread"),
-                                  ctx.GetParameterValue("NodeSize"), ctx.GetParameterValue("LineWidth"), int(ctx.GetParameterValue("Seed")))
-        ctx.OutputTarget.Geometry.Points.PositionArray = values
+        points = ctx.OutputTarget.Geometry.Points
+        count = points.Count   # the mesh's topology is fixed when it is built: 4 points per node, then 3 per line
+        n = min(int(ctx.GetParameterValue("Nodes")), count // 4)   # a Nodes / MaxLines value that no longer fits the mesh is clamped, not an error
+        lines = max(0, min(int(ctx.GetParameterValue("MaxLines")), (count - 4 * n) // 3))
+        xs, ys, zs = plexus_positions(Application.Dictionary.GetObject("PlayControl.Current").Value, n, lines,
+                                      ctx.GetParameterValue("Distance"), ctx.GetParameterValue("Speed"), ctx.GetParameterValue("Spread"),
+                                      ctx.GetParameterValue("NodeSize"), ctx.GetParameterValue("LineWidth"), int(ctx.GetParameterValue("Seed")))
+        pad = (0.0,) * (count - len(xs))   # points the settings do not use stay at the origin
+        points.PositionArray = (xs + pad, ys + pad, zs + pad)
     except Exception:
         import os
         import traceback
