@@ -598,6 +598,105 @@ elif action == "read":   # the values of an ICE attribute (first `limit`)
         except Exception:
             vals.append(str(v))
     result = {"attribute": at.Name, "count": len(data), "values": vals}
+elif action == "plexus":   # a plexus built with ICE: points in a sphere, drifting with turbulence, each joined by strand lines to its nearest neighbours
+    NB = int(ARGS.get("neighbors", 4))
+    count = int(ARGS.get("points", 60))
+    radius = float(ARGS.get("radius", 6.0))
+    cutoff = float(ARGS.get("distance", 4.0))
+    amp = float(ARGS.get("amplitude", 4.0))
+    speed = float(ARGS.get("speed", 0.6))
+    nm = ARGS.get("name", "plexus")
+    undo_begin("MCP plexus")
+    try:
+        vol = Application.ActiveSceneRoot.AddGeometry("Sphere", "MeshSurface", nm + "_volume")
+        vol.Parameters("radius").Value = radius
+        for vp in ("viewvis", "rendvis"):
+            try:
+                Application.SetValue(vol.FullName + ".visibility." + vp, False)
+            except Exception:
+                pass
+        comp = os.path.join(Application.InstallationPath(K.siFactoryPath), "Data", "Compounds", "Particles", "Emitters", "Generate Points.xsicompound")
+        t1 = str(Application.GeneratePointCloudWithICETerminal(comp, vol.FullName, 0))
+        cloud = t1.split(".")[0]
+        gen = t1 + "." + t1.split(".")[-1]
+        g1 = str(Application.AddICENode("GetDataNode", t1))
+        Application.SetValue(g1 + ".reference", vol.FullName)
+        Application.ConnectICENodes(gen + ".Geometry1", g1 + ".value")
+        Application.SetValue(gen + ".Select_Rate_Type", 1)   # a fixed number of points
+        Application.SetValue(gen + ".Rate", count)
+        # tree 1: drift. position + turbulence(position, time) * amplitude
+        def node(tree, preset):
+            return str(Application.AddICENode(preset, tree))
+        def get(tree, ref):
+            n = node(tree, "GetDataNode")
+            Application.SetValue(n + ".reference", ref)
+            return n
+        def free_port(tree):
+            tr = Application.Dictionary.GetObject(tree)
+            for pt in tr.InputPorts:
+                if not pt.IsConnected:
+                    return pt.FullName
+            return str(Application.AddPortToICENode(tr.InputPorts(tr.InputPorts.Count - 1).FullName, 1))
+        def write(tree, attribute, port):
+            sd = str(Application.AddICECompoundNode(os.path.join(Application.InstallationPath(K.siFactoryPath), "Data", "Compounds", "Set Data.xsicompound"), tree))
+            Application.SetValue(sd + ".Reference", attribute)
+            Application.ConnectICENodes(sd + ".Value", port)
+            Application.ConnectICENodes(free_port(tree), sd + ".Execute")
+        gp1 = get(t1, "self.PointPosition")
+        tb = node(t1, "TurbulenceNode")
+        mul = node(t1, "MultiplyByScalarNode")
+        add = node(t1, "AddNode")
+        Application.ConnectICENodes(tb + ".position", gp1 + ".value")
+        Application.ConnectICENodes(mul + ".value", tb + ".result")
+        Application.ConnectICENodes(add + ".value1", gp1 + ".value")
+        Application.ConnectICENodes(add + ".value2", mul + ".result")
+        Application.SetValue(mul + ".factor", amp)
+        Application.SetValue(tb + ".timevarying", True)
+        Application.SetValue(tb + ".timefrequency", speed)
+        write(t1, "self.PointPosition", add + ".result")
+        # tree 2 (a later operator, so it sees the moved points): neighbours -> strand polyline  P, n1, P, n2, P ...
+        t2 = str(Application.ApplyOp("ICETree", cloud))
+        gp = get(t2, "self.PointPosition")
+        gself = get(t2, "self")
+        gcp = node(t2, "GetClosestPointsNode")
+        Application.ConnectICENodes(gcp + ".geometry", gself + ".value")
+        Application.ConnectICENodes(gcp + ".position", gp + ".value")
+        Application.SetValue(gcp + ".enablecutoffdistance", True)
+        Application.SetValue(gcp + ".cutoffdistance", cutoff)
+        Application.SetValue(gcp + ".enablemaxnumberpoints", True)
+        Application.SetValue(gcp + ".maxnumberpoints", NB + 1)   # the point itself comes first
+        gn = get(t2, "PointPosition")
+        Application.ConnectICENodes(gn + ".source", gcp + ".points")
+        size = node(t2, "GetArraySizeNode")
+        Application.ConnectICENodes(size + ".array", gn + ".value")
+        one = node(t2, "IntegerNode")
+        Application.SetValue(one + ".value", 1)
+        sub = node(t2, "SubtractNode")
+        Application.ConnectICENodes(sub + ".first", size + ".size")
+        Application.ConnectICENodes(sub + ".second", one + ".result")
+        arr = node(t2, "BuildArrayNode")
+        ports = [arr + ".value1"]
+        for i in range(2, 2 * NB + 2):
+            ports.append(str(Application.AddPortToICENode(ports[-1], 1)))
+        for j, port in enumerate(ports):
+            if j % 2 == 0:
+                Application.ConnectICENodes(port, gp + ".value")
+            else:   # the j-th neighbour, or the last one that exists when fewer are in range
+                idx = node(t2, "IntegerNode")
+                Application.SetValue(idx + ".value", (j + 1) // 2)
+                mn = node(t2, "MinimumNode")
+                Application.ConnectICENodes(mn + ".value1", idx + ".result")
+                Application.ConnectICENodes(mn + ".value2", sub + ".result")
+                sel = node(t2, "SelectInArrayNode")
+                Application.ConnectICENodes(sel + ".index", mn + ".min")
+                Application.ConnectICENodes(sel + ".array", gn + ".value")
+                Application.ConnectICENodes(port, sel + ".value")
+        write(t2, "self.StrandPosition", arr + ".array")
+        Application.Dictionary.GetObject(cloud).Name = nm
+        Application.Dictionary.GetObject(nm + "_volume")
+    finally:
+        undo_end()
+    result = {"cloud": nm, "volume": nm + "_volume", "note": "points are regenerated every frame inside the volume and drift; the strands join each point to its nearest neighbours"}
 elif action == "tree":   # make an (empty) ICE tree on the target
     result = str(Application.ApplyOp("ICETree", ARGS["target"]))
 else:
@@ -666,10 +765,10 @@ TOOLS = [
      "More: graph (tree: nodes, ports, what feeds each input), disconnect / add_port / remove_port (port), delete_node (node), clean (tree: drop unconnected nodes), mute (operator, on: a compound operator), comment (tree), "
      "compound_create (nodes[], name), compound_add (compound name or path, tree), explode (compound), compound_props (compound, name, category, tasks, author, description), compound_export (compound, directory, name, version), "
      "expose (parameter, compound, name), attribute (target, operation list|add|remove|rename|always_evaluated, name, type bool|integer|scalar|vector3|color|location|rotation|shape, context point|edge|polygon|singleton, array), "
-     "sim_state (target, frame, or clear), transfer (operator, to), promote (operator), simulate (target cloud, start, end: steps frames, returns the point count per frame), read (target, attribute, limit: attribute values).",
-     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect", "graph", "disconnect", "add_port", "remove_port", "delete_node", "clean", "mute", "comment", "compound_create", "compound_add", "explode", "compound_props", "compound_export", "expose", "attribute", "sim_state", "transfer", "promote", "simulate", "read"]}, "target": {"type": "string"}, "compound": {"type": "string"},
+     "sim_state (target, frame, or clear), transfer (operator, to), promote (operator), simulate (target cloud, start, end: steps frames, returns the point count per frame), read (target, attribute, limit: attribute values), plexus (name, points, neighbors, radius, distance, amplitude, speed: a complete ICE plexus: drifting points joined by strands to their nearest neighbours).",
+     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect", "graph", "disconnect", "add_port", "remove_port", "delete_node", "clean", "mute", "comment", "compound_create", "compound_add", "explode", "compound_props", "compound_export", "expose", "attribute", "sim_state", "transfer", "promote", "simulate", "read", "plexus"]}, "target": {"type": "string"}, "compound": {"type": "string"},
          "query": {"type": "string"}, "operator": {"type": "string"}, "tree": {"type": "string"}, "preset": {"type": "string"}, "input_port": {"type": "string"}, "output_port": {"type": "string"},
-         "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": "array", "items": {"type": "string"}}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
+         "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": "array", "items": {"type": "string"}}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "points": {"type": "integer"}, "neighbors": {"type": "integer"}, "radius": {"type": "number"}, "distance": {"type": "number"}, "amplitude": {"type": "number"}, "speed": {"type": "number"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
 
