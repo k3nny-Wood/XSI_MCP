@@ -164,14 +164,29 @@ if ARGS.get("width"):
 if ARGS.get("height"):
     pas.Parameters("ImageHeight").Value = int(ARGS["height"])
 if ARGS.get("camera"):
-    pas.Parameters("Camera").Value = ARGS["camera"] if False else Application.Dictionary.GetObject(ARGS["camera"])
+    pas.Parameters("Camera").Value = ARGS["camera"]
 main = Application.Dictionary.GetObject("Passes.Default_Pass.Main")
 main.Parameters("Filename").Value = path
 main.Parameters("Format").Value = ARGS.get("format", "png")
 if ARGS.get("frame") is not None:
     Application.SetValue("PlayControl.Current", float(ARGS["frame"]))
 frame = Application.GetValue("PlayControl.Current")
-Application.RenderPass("Passes.Default_Pass")   # renders the current frame (the frame range arguments are rejected by this command)
+# RenderPass renders the pass's own frame range (the frame arguments of the command are rejected), so squeeze the range to this one frame and put it back after
+saved = [(n, pas.Parameters(n).Value) for n in ("FrameRangeSource", "FrameStart", "FrameEnd", "FrameStep", "FrameSet")]
+try:
+    f = int(round(frame))
+    pas.Parameters("FrameRangeSource").Value = 3   # the pass's own range
+    pas.Parameters("FrameStart").Value = f
+    pas.Parameters("FrameEnd").Value = f
+    pas.Parameters("FrameStep").Value = 1
+    pas.Parameters("FrameSet").Value = str(f)
+    Application.RenderPass("Passes.Default_Pass")
+finally:
+    for n, v in saved:
+        try:
+            pas.Parameters(n).Value = v
+        except Exception:
+            pass
 result = {"resolved": main.Parameters("ResolvedFilename").Value, "frame": frame}
 '''
 
@@ -898,11 +913,32 @@ finally:
     undo_end()
 '''
 
+GENMODEL = r'''
+action = ARGS.get("action", "status")
+if not hasattr(Application, "XsiGenModelStatus"):
+    raise Exception("the XsiGenModel add-on is not loaded")
+if action == "views":
+    result = {"folder": str(Application.XsiGenModelViews(ARGS.get("image", ""), ARGS.get("prompt", ""), int(ARGS.get("seed", -1)))), "note": "the four-view job runs in the background: poll with action status"}
+elif action == "mesh":
+    result = {"folder": str(Application.XsiGenModelMesh(bool(ARGS.get("quick", False)), ARGS.get("name", ""), int(ARGS.get("faces", 0)), int(ARGS.get("texture_size", 0)), int(ARGS.get("seed", -1)))),
+              "note": "the mesh job runs in the background (minutes): poll with action status; the GLB is imported when it is done"}
+elif action == "cancel":
+    result = bool(Application.XsiGenModelCancel())
+elif action == "import":
+    Application.XsiGenModelImport(ARGS.get("file", ""))
+    result = "imported"
+elif action == "status":
+    import json as _j
+    result = _j.loads(str(Application.XsiGenModelStatus()))
+else:
+    raise Exception("unknown action " + action)
+'''
+
 SNIPPETS = {
     "xsi_undo": (UNDO, 60), "xsi_material": (MATERIAL, 120), "xsi_light": (LIGHT, 60), "xsi_camera": (CAMERA, 60), "xsi_view": (VIEW, 60),
     "xsi_render": (RENDER, 600), "xsi_curve": (CURVE, 60), "xsi_components": (COMPONENTS, 60), "xsi_animate": (ANIMATE, 60),
     "xsi_constrain": (CONSTRAIN, 60), "xsi_group": (GROUP, 60), "xsi_chain": (CHAIN, 60), "xsi_symmetry": (SYMMETRY, 60),
-    "xsi_find": (FIND, 60), "xsi_command_info": (COMMAND_INFO, 60), "xsi_project": (PROJECT, 60), "xsi_ice": (ICE, 120), "xsi_shader": (SHADER, 120),
+    "xsi_find": (FIND, 60), "xsi_command_info": (COMMAND_INFO, 60), "xsi_project": (PROJECT, 60), "xsi_ice": (ICE, 120), "xsi_shader": (SHADER, 120), "xsi_genmodel": (GENMODEL, 120),
 }
 
 NUM3 = {"type": "array", "items": {"type": "number"}}
@@ -973,6 +1009,11 @@ TOOLS = [
          "shader": {"type": "string"}, "name": {"type": "string"}, "values": {"type": "object"}, "connect_to": {"type": "string"}, "input": {"type": "string"}, "output": {"type": "string"},
          "file": {"type": "string"}, "clip_name": {"type": "string"}, "parameter": {"type": "string"}, "query": {"type": "string"}, "category": {"type": "string"}, "limit": {"type": "integer"},
          "objects": {"type": "array", "items": {"type": "string"}}})),
+    ("xsi_genmodel", "AI model generation (XsiGenModel add-on, ComfyUI): a textured 3D model from a picture or a description. action views (image = the front view picture, or prompt = a description; "
+     "seed): makes the four views; then mesh (quick = from the front picture alone, name, faces, texture_size, seed): builds a textured GLB from the views and imports it; status (poll: state, stage, message, "
+     "fraction, outputs; the jobs take minutes), cancel, import (file: a GLB, default the last generated). Replace a view first by setting the page's View_front/right/back/left parameters (GenModel property).",
+     _o({"action": {"type": "string", "enum": ["views", "mesh", "status", "cancel", "import"]}, "image": {"type": "string"}, "prompt": {"type": "string"}, "name": {"type": "string"},
+         "quick": {"type": "boolean"}, "faces": {"type": "integer"}, "texture_size": {"type": "integer"}, "seed": {"type": "integer"}, "file": {"type": "string"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
 
