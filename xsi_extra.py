@@ -719,11 +719,190 @@ else:
     raise Exception("unknown action " + action)
 '''
 
+SHADER = r'''
+action = ARGS.get("action", "graph")
+import os
+def D(n):
+    o = Application.Dictionary.GetObject(str(n), False)
+    if o is None:
+        raise Exception("no object named " + str(n))
+    return o
+def mat_of(name):
+    m = Application.Dictionary.GetObject(name, False)
+    if m is None:
+        m = Application.Dictionary.GetObject("Sources.Materials.DefaultLib." + name, False)
+    if m is None:
+        raise Exception("no material " + name)
+    return m
+def param_of(path):
+    # a full parameter path; or <material>.<param> meaning the material's own surface shader
+    o = Application.Dictionary.GetObject(str(path), False)
+    if o is not None:
+        return o
+    head, _, leaf = str(path).rpartition(".")
+    m = Application.Dictionary.GetObject(head, False)
+    if m is None:
+        m = Application.Dictionary.GetObject("Sources.Materials.DefaultLib." + head, False)
+    if m is not None and str(m.Type) == "material":
+        o = m.Shaders(0).Parameters(leaf)
+        return o
+    raise Exception("no parameter " + str(path))
+def src_name(p):
+    try:
+        s = p.Source
+        return s.FullName if s is not None else None
+    except Exception:
+        return None
+def put(par, v):
+    if isinstance(v, (list, tuple)):
+        subs = [x for x in par.Parameters]
+        for sp, x in zip(subs, v):
+            sp.Value = float(x)
+    elif isinstance(v, bool):
+        par.Value = v
+    elif isinstance(v, (int, float)):
+        par.Value = v
+    else:
+        par.Value = str(v)
+def describe(sh, deep=False):
+    ps = []
+    for p in sh.Parameters:
+        if p.Name in ("Name",):
+            continue
+        d = {"name": p.Name, "connected": src_name(p)}
+        try:
+            subs = [x for x in p.Parameters]
+            d["value"] = [round(float(x.Value), 4) for x in subs] if subs else p.Value
+        except Exception:
+            pass
+        ps.append(d)
+    try:
+        ot = sh.OutputType
+    except Exception:
+        ot = None
+    return {"shader": sh.FullName, "progid": str(sh.ProgID), "output_type": ot, "inputs": ps}
+def walk(sh, seen, depth=0):
+    out = {"shader": sh.FullName, "progid": str(getattr(sh, "ProgID", "")), "inputs": {}}
+    for p in sh.Parameters:
+        s = src_name(p)
+        if not s:
+            continue
+        try:
+            tgt = D(s).Parent
+            if not hasattr(tgt, "ProgID"):
+                tgt = None
+        except Exception:
+            tgt = None
+        if tgt is not None and depth < 12 and tgt.FullName not in seen:
+            seen.add(tgt.FullName)
+            out["inputs"][p.Name] = walk(tgt, seen, depth + 1)
+        else:
+            out["inputs"][p.Name] = s
+    return out
+undo_begin("MCP shader")
+try:
+    if action == "list":   # presets in the Render Tree browser: category/name
+        root = os.path.join(Application.InstallationPath(K.siFactoryPath), "Data", "DSPresets", "Shaders")
+        q = str(ARGS.get("query", "")).lower()
+        cat = str(ARGS.get("category", "")).lower()
+        found = []
+        for dp, dn, fn in os.walk(root):
+            c = os.path.relpath(dp, root).replace(os.sep, "/")
+            if cat and cat not in c.lower():
+                continue
+            for f in fn:
+                if f.lower().endswith(".preset") and q in f.lower():
+                    found.append(c + "/" + f[:-7])
+        found.sort()
+        result = {"count": len(found), "presets": found[:int(ARGS.get("limit", 400))]}
+    elif action == "add":   # a shader under a material: preset name (Image, Checkerboard...) or ProgID
+        mat = mat_of(ARGS["material"])
+        sh = ARGS["shader"]
+        if "." in sh and "/" not in sh:
+            t = Application.CreateShaderFromProgID(sh, mat, ARGS.get("name", ""))
+        else:
+            parts = sh.replace("\\", "/").split("/")
+            cands = []
+            for i in range(0, len(parts)):   # Texture/Mixers/Mix_2colors -> Texture\Mixers\Mix_2colors, Mixers\Mix_2colors, Mix_2colors
+                cands.append("\\".join(parts[i:]))
+            t = None
+            last = None
+            for c in cands[::-1] if len(parts) == 1 else cands[1:] + cands[:1]:
+                try:
+                    t = Application.CreateShaderFromPreset(c, mat)
+                    break
+                except Exception as e:
+                    last = e
+            if t is None:
+                raise Exception("no shader preset " + sh + " (use the list action): " + str(last))
+        t = D(t)
+        if ARGS.get("name") and t.Name != ARGS["name"]:
+            try:
+                t.Name = ARGS["name"]
+            except Exception:
+                pass
+        for k, v in (ARGS.get("values") or {}).items():
+            put(t.Parameters(k), v)
+        result = describe(t)
+        if ARGS.get("connect_to"):   # connect straight away: a parameter path
+            Application.SIConnectShaderToCnxPoint(t.FullName, param_of(ARGS["connect_to"]).FullName)
+            result["connected_to"] = ARGS["connect_to"]
+    elif action == "inputs":   # parameters, values and connections of a shader
+        result = describe(D(ARGS["shader"]))
+    elif action == "connect":   # source shader output -> a target parameter, e.g. Mat.Phong.diffuse
+        tp = param_of(ARGS["input"])
+        if ARGS.get("output"):
+            Application.SIConnectShaderToCnxPoint(ARGS["shader"], tp.FullName, ARGS["output"])
+        else:
+            Application.SIConnectShaderToCnxPoint(ARGS["shader"], tp.FullName)
+        result = {"input": tp.FullName, "source": src_name(tp)}
+    elif action == "disconnect":
+        p = param_of(ARGS["input"])
+        p.Disconnect()
+        result = {"input": p.FullName, "source": src_name(p)}
+    elif action == "set":   # values = {param: value or [r,g,b]} on a shader
+        sh = D(ARGS["shader"])
+        for k, v in (ARGS.get("values") or {}).items():
+            put(sh.Parameters(k), v)
+        result = describe(sh)
+    elif action == "remove":
+        Application.DeleteObj(ARGS["shader"])
+        result = {"removed": ARGS["shader"]}
+    elif action == "image":   # an image file as an image clip, plugged into a shader's image parameter (tex) - makes the image shader first when given a material
+        clip = Application.CreateImageClip2(ARGS["file"], ARGS.get("clip_name", ""))
+        clip = D(clip)
+        sh = D(ARGS["shader"])
+        tgt = ARGS.get("parameter", "tex")
+        sh.Parameters(tgt).Connect(clip)
+        result = {"clip": clip.FullName, "shader": sh.FullName, "parameter": tgt}
+    elif action == "graph":   # the whole render tree of a material, as nested shaders
+        mat = mat_of(ARGS["material"])
+        roots = []
+        seen = set()
+        for s in mat.Shaders:
+            seen.add(s.FullName)
+        for s in mat.Shaders:
+            roots.append(walk(s, seen))
+        extra = []
+        for p in mat.Parameters:
+            s = src_name(p)
+            if s:
+                extra.append({"parameter": p.Name, "source": s})
+        result = {"material": mat.FullName, "shaders": roots, "material_inputs": extra}
+    elif action == "assign":
+        Application.SIAssignMaterial(",".join(names(ARGS["objects"])), mat_of(ARGS["material"]).FullName)
+        result = {"assigned": names(ARGS["objects"])}
+    else:
+        raise Exception("unknown action " + action)
+finally:
+    undo_end()
+'''
+
 SNIPPETS = {
     "xsi_undo": (UNDO, 60), "xsi_material": (MATERIAL, 120), "xsi_light": (LIGHT, 60), "xsi_camera": (CAMERA, 60), "xsi_view": (VIEW, 60),
     "xsi_render": (RENDER, 600), "xsi_curve": (CURVE, 60), "xsi_components": (COMPONENTS, 60), "xsi_animate": (ANIMATE, 60),
     "xsi_constrain": (CONSTRAIN, 60), "xsi_group": (GROUP, 60), "xsi_chain": (CHAIN, 60), "xsi_symmetry": (SYMMETRY, 60),
-    "xsi_find": (FIND, 60), "xsi_command_info": (COMMAND_INFO, 60), "xsi_project": (PROJECT, 60), "xsi_ice": (ICE, 120),
+    "xsi_find": (FIND, 60), "xsi_command_info": (COMMAND_INFO, 60), "xsi_project": (PROJECT, 60), "xsi_ice": (ICE, 120), "xsi_shader": (SHADER, 120),
 }
 
 NUM3 = {"type": "array", "items": {"type": "number"}}
@@ -785,6 +964,15 @@ TOOLS = [
      _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect", "graph", "disconnect", "add_port", "remove_port", "delete_node", "clean", "mute", "comment", "compound_create", "compound_add", "explode", "compound_props", "compound_export", "expose", "attribute", "sim_state", "transfer", "promote", "simulate", "read", "plexus"]}, "target": {"type": "string"}, "compound": {"type": "string"},
          "query": {"type": "string"}, "operator": {"type": "string"}, "tree": {"type": "string"}, "preset": {"type": "string"}, "input_port": {"type": "string"}, "output_port": {"type": "string"},
          "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": "array", "items": {"type": "string"}}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "points": {"type": "integer"}, "neighbors": {"type": "integer"}, "radius": {"type": "number"}, "distance": {"type": "number"}, "amplitude": {"type": "number"}, "speed": {"type": "number"}, "node_size": {"type": "number"}, "line_width": {"type": "number"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
+    ("xsi_shader", "Render Tree / shader graph of a material. action: list (query, category e.g. Texture: shader presets you can add), add (material, shader = a name from list such as Image, Checkerboard, Mix_2colors (or Texture/Mixers/Mix_2colors) "
+     "or a ProgID, name, values {param: number|[r,g,b]}, connect_to = a parameter path such as Mat.Phong.diffuse: plugs it in at once), inputs (shader: parameters, "
+     "values, what feeds them), connect (shader = source, input = target parameter path, output = optional output name), disconnect (input), set (shader, values), remove (shader), "
+     "image (file, shader, parameter default tex: loads an image clip into an Image shader), graph (material: the whole tree as nested shaders), assign (material, objects). "
+     "A parameter path is <shader full name>.<parameter>, e.g. Sources.Materials.DefaultLib.Mat.Image.tex.",
+     _o({"action": {"type": "string", "enum": ["list", "add", "inputs", "connect", "disconnect", "set", "remove", "image", "graph", "assign"]}, "material": {"type": "string"},
+         "shader": {"type": "string"}, "name": {"type": "string"}, "values": {"type": "object"}, "connect_to": {"type": "string"}, "input": {"type": "string"}, "output": {"type": "string"},
+         "file": {"type": "string"}, "clip_name": {"type": "string"}, "parameter": {"type": "string"}, "query": {"type": "string"}, "category": {"type": "string"}, "limit": {"type": "integer"},
+         "objects": {"type": "array", "items": {"type": "string"}}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
 

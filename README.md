@@ -42,6 +42,7 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_animate` | key / remove / list keys on parameters, current frame, frame range |
 | `xsi_constrain` / `xsi_group` / `xsi_chain` / `xsi_symmetry` | constraints, groups, bone chains, mirrored copies |
 | `xsi_find` / `xsi_command_info` / `xsi_project` | find objects by pattern and type, look up commands and their arguments, scene overview |
+| `xsi_shader` | Render Tree: list shader presets, add shaders to a material and plug them into parameters (also the material's own diffuse etc.), connect / disconnect, set values, load image files as clips, dump the whole tree as nested shaders |
 | `xsi_ice` | ICE: compounds (list, apply, add, bind, params, mute, remove), particles (an emitting point cloud, wired up) with simulate / sim_state, hand-built trees (tree, node, get_data, set_data, connect, disconnect, ports, delete_node, clean, graph, comment), compounds (create, explode, properties, expose ports, export, add), custom attributes (add / remove / rename / list), read attribute data, transfer / promote trees |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
