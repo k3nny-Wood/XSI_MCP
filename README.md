@@ -42,6 +42,7 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_animate` | key / remove / list keys on parameters, current frame, frame range |
 | `xsi_constrain` / `xsi_group` / `xsi_chain` / `xsi_symmetry` | constraints, groups, bone chains, mirrored copies |
 | `xsi_find` / `xsi_command_info` / `xsi_project` | find objects by pattern and type, look up commands and their arguments, scene overview |
+| `xsi_ice` | ICE through compounds: list / apply (e.g. Turbulize Mesh), particles (a point cloud emitting from an object, wired up), add forces and other compounds, bind an object to a compound's input, list node parameters (change them with `xsi_set`), hand-built trees with node / connect (a Set Data node's inputs cannot be connected through the SDK: use compounds) |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).
@@ -55,7 +56,7 @@ Anything else is a script: `xsi_run` reaches the whole Softimage object model an
 * `SaveSceneAs` with a read-only project (Softimage's sample project) opens its own Save browser: use a project you can write to.
 * **Pick sessions**: a command that opens an interactive pick (e.g. `AssignMaterial`) blocks that request while Softimage keeps running its timer; `xsi_status` shows what is running, `xsi_cancel` presses Esc. Prefer commands with explicit targets (`SIAssignMaterial`).
 * `Application.LogMessage` calls made by a script are returned with its output (a `LOG` section); scripts run as one undo step.
-* Not built yet: ICE, render pass editing, VBScript or JScript in `xsi_run` (Python only), streaming progress.
+* Not built yet: render pass editing, VBScript or JScript in `xsi_run` (Python only), streaming progress.
 
 ## Test
 

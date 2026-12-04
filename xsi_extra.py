@@ -349,11 +349,126 @@ result = {"scene": sc.Name, "project": Application.ActiveProject.Path, "frame": 
           "materials": [m.Name for m in sc.ActiveMaterialLibrary.Items][:100]}
 '''
 
+ICE = r'''
+import fnmatch
+action = ARGS.get("action", "info")
+root = os.path.join(Application.InstallationPath(K.siFactoryPath), "Data", "Compounds")
+def compound_path(c):
+    if os.path.isfile(c):
+        return c
+    q = c.lower().replace(".xsicompound", "")
+    best = None
+    for d, _, files in os.walk(root):
+        for f in files:
+            if f.lower().endswith(".xsicompound"):
+                base = f[:-12].lower()
+                full = os.path.join(d, f)
+                if base == q or os.path.relpath(full, root).lower().replace(os.sep, "/") in (q, q + ".xsicompound"):
+                    if best is None or len(base) < len(os.path.basename(best)):   # shortest file name = unversioned one
+                        best = full
+    if best is None:
+        raise Exception("no compound named " + c + " (use action list)")
+    return best
+def ice_ops(o):
+    out = []
+    for op in o.ActivePrimitive.ConstructionHistory:
+        if "ice" in str(op.Type).lower() or str(op.Type) == "ICETree" or op.Name.startswith(("Emit", "Turb")) or True:
+            out.append(op)
+    return out
+if action == "list":
+    q = (ARGS.get("query") or "").lower()
+    found = []
+    for d, _, files in os.walk(root):
+        for f in sorted(files):
+            if f.lower().endswith(".xsicompound") and q in os.path.join(d, f).lower():
+                found.append(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")[:-12])
+    limit = int(ARGS.get("limit", 60))
+    print(chr(10).join(found[:limit]) or "no compounds match")
+    if len(found) > limit:
+        print("(%d more: narrow the query)" % (len(found) - limit))
+elif action == "apply":   # a compound (modifier, deformer, setter...) on the target's ICE tree
+    undo_begin("MCP ice")
+    try:
+        r = Application.ApplyICEOp(compound_path(ARGS["compound"]), ARGS["target"], "", 0)
+    finally:
+        undo_end()
+    result = str(r)
+elif action == "particles":   # a new point cloud driven by an emitter compound (default Emit from Surface) from the target
+    undo_begin("MCP ice")
+    try:
+        r = Application.GeneratePointCloudWithICETerminal(compound_path(ARGS.get("compound", "Emit from Surface")), ARGS["target"], 0)
+        op = str(r)
+        node = op + "." + op.split(".")[-1]
+        port = None
+        for p in Application.Dictionary.GetObject(node).InputPorts:   # the emitter-object input is not connected by the command
+            if p.Name.lower().startswith("emitter"):
+                port = p.Name
+                break
+        if port:
+            gd = Application.AddICENode("GetDataNode", op)
+            Application.SetValue(str(gd) + ".reference", Application.Dictionary.GetObject(ARGS["target"]).FullName)
+            Application.ConnectICENodes(node + "." + port, str(gd) + ".value")
+    finally:
+        undo_end()
+    result = {"operator": op, "cloud": op.split(".")[0], "note": "step frames from the start (frame 1, 2, 3...) to simulate; points appear as the emitter runs"}
+elif action == "bind":   # connect an object to an input port of a compound: operator (full name), port (name), object
+    undo_begin("MCP ice")
+    try:
+        op = ARGS["operator"]
+        node = op + "." + op.split(".")[-1]
+        gd = Application.AddICENode("GetDataNode", op)
+        Application.SetValue(str(gd) + ".reference", Application.Dictionary.GetObject(ARGS["object"]).FullName)
+        Application.ConnectICENodes(node + "." + ARGS["port"], str(gd) + ".value")
+    finally:
+        undo_end()
+    result = "connected " + ARGS["object"] + " to " + ARGS["port"]
+elif action == "add":   # another compound on a point cloud / object that already has a tree
+    undo_begin("MCP ice")
+    try:
+        r = Application.ApplyICEOp(compound_path(ARGS["compound"]), ARGS["target"], ARGS.get("input", ""), 0)
+    finally:
+        undo_end()
+    result = str(r)
+elif action == "info":
+    o = find(ARGS["target"])
+    out = []
+    for t in o.ActivePrimitive.NestedObjects:
+        if str(t.Type) == "ICETree":
+            nodes = []
+            for node in t.Nodes:
+                nodes.append({"node": node.FullName, "name": node.Name, "params": [p.ScriptName + " = " + str(p.Value)[:40] for p in node.Parameters][:12]})
+            out.append({"tree": t.FullName, "nodes": nodes})
+    result = out
+elif action == "params":   # every parameter of the compounds on the target (what xsi_set can change)
+    o = find(ARGS["target"])
+    out = []
+    for op in o.ActivePrimitive.ConstructionHistory:
+        try:
+            for p in op.Parameters:
+                out.append(p.FullName + " = " + str(p.Value)[:40])
+        except Exception:
+            pass
+    result = out[:int(ARGS.get("limit", 100))]
+elif action == "remove":
+    Application.DeleteObj(ARGS["operator"])
+    result = "removed " + ARGS["operator"]
+elif action == "node":   # a single ICE node by preset name (e.g. TurbulenceNode, AddNode) in the target's tree
+    tree = ARGS["tree"]
+    result = str(Application.AddICENode(ARGS["preset"], tree))
+elif action == "connect":   # input_port <- output_port, full port names
+    Application.ConnectICENodes(ARGS["input_port"], ARGS["output_port"])
+    result = "connected"
+elif action == "tree":   # make an (empty) ICE tree on the target
+    result = str(Application.ApplyOp("ICETree", ARGS["target"]))
+else:
+    raise Exception("unknown action " + action)
+'''
+
 SNIPPETS = {
     "xsi_undo": (UNDO, 60), "xsi_material": (MATERIAL, 120), "xsi_light": (LIGHT, 60), "xsi_camera": (CAMERA, 60), "xsi_view": (VIEW, 60),
     "xsi_render": (RENDER, 600), "xsi_curve": (CURVE, 60), "xsi_components": (COMPONENTS, 60), "xsi_animate": (ANIMATE, 60),
     "xsi_constrain": (CONSTRAIN, 60), "xsi_group": (GROUP, 60), "xsi_chain": (CHAIN, 60), "xsi_symmetry": (SYMMETRY, 60),
-    "xsi_find": (FIND, 60), "xsi_command_info": (COMMAND_INFO, 60), "xsi_project": (PROJECT, 60),
+    "xsi_find": (FIND, 60), "xsi_command_info": (COMMAND_INFO, 60), "xsi_project": (PROJECT, 60), "xsi_ice": (ICE, 120),
 }
 
 NUM3 = {"type": "array", "items": {"type": "number"}}
@@ -404,6 +519,13 @@ TOOLS = [
      _o({"pattern": {"type": "string"}, "type": {"type": "string"}, "limit": {"type": "integer"}})),
     ("xsi_command_info", "Look up Softimage commands by part of their name, with their argument lists, to use in xsi_run.",
      _o({"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"])),
+    ("xsi_ice", "ICE (compounds are the practical way). action: list (query = part of a compound name, e.g. turbulize, emit, force), apply (compound, target: put a compound such as "
+     "'Turbulize Mesh' on the object's ICE tree), particles (target = emitting object, compound default 'Emit from Surface': makes a new point cloud wired to the target; step frames from 1 to simulate), bind (operator, port, object: connect an object to a compound's input port), add (compound, target = point cloud: e.g. a force or "
+     "'Set Color'), params (target: parameters of its compounds, change them with xsi_set), info (trees and nodes), remove (operator = full name of the compound operator), "
+     "tree / node / connect for hand-built trees (node preset like TurbulenceNode, ports as full names; Set Data inputs cannot be connected this way: use a compound).",
+     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "connect"]}, "target": {"type": "string"}, "compound": {"type": "string"},
+         "query": {"type": "string"}, "operator": {"type": "string"}, "tree": {"type": "string"}, "preset": {"type": "string"}, "input_port": {"type": "string"}, "output_port": {"type": "string"},
+         "input": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
 
