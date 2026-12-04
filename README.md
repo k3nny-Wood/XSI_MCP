@@ -47,6 +47,10 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).
 
+## Plexus effect
+
+`XsiPlexus.py` (in the same workgroup add-on) adds the command `Plexus(ObjName, Nodes, MaxLines)`: one polygon mesh of moving nodes (small tetrahedra) joined by thin triangles while they are closer than `Distance`. A custom operator, `PlexusOp`, moves them every frame; its parameters (Distance, Speed, Spread, NodeSize, LineWidth, Seed) are animatable. Notes from writing it: a command argument must not be called `Name`, and arguments need the three-argument form `Arguments.Add(name, 2, default)`; operator contexts have no `CurrentFrame`, and positions are written with `Points.PositionArray = ...`.
+
 ## How it works, and what to know
 
 * The SDK is not thread-safe, so requests are queued by a server thread and run by a timer event (every 100 ms) on Softimage's main thread, a few at a time.
