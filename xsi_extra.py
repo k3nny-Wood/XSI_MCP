@@ -692,6 +692,22 @@ elif action == "plexus":   # a plexus built with ICE: points in a sphere, drifti
                 Application.ConnectICENodes(sel + ".array", gn + ".value")
                 Application.ConnectICENodes(port, sel + ".value")
         write(t2, "self.StrandPosition", arr + ".array")
+        # look: Shape 4 renders points and strands as tubes; strand width alternates node-size (at the points) / line-width (along the lines)
+        sh = node(t2, "ShapeNode")
+        Application.SetValue(sh + ".value", 4)
+        write(t2, "self.Shape", sh + ".result")
+        big = node(t2, "ScalarNode")
+        thin = node(t2, "ScalarNode")
+        Application.SetValue(big + ".value", float(ARGS.get("node_size", 0.12)))
+        Application.SetValue(thin + ".value", float(ARGS.get("line_width", 0.02)))
+        write(t2, "self.Size", big + ".result")
+        sarr = node(t2, "BuildArrayNode")
+        sports = [sarr + ".value1"]
+        for i in range(2, 2 * NB + 2):
+            sports.append(str(Application.AddPortToICENode(sports[-1], 1)))
+        for j, port in enumerate(sports):
+            Application.ConnectICENodes(port, (big if j % 2 == 0 else thin) + ".result")
+        write(t2, "self.StrandSize", sarr + ".array")
         Application.Dictionary.GetObject(cloud).Name = nm
         Application.Dictionary.GetObject(nm + "_volume")
     finally:
@@ -765,10 +781,10 @@ TOOLS = [
      "More: graph (tree: nodes, ports, what feeds each input), disconnect / add_port / remove_port (port), delete_node (node), clean (tree: drop unconnected nodes), mute (operator, on: a compound operator), comment (tree), "
      "compound_create (nodes[], name), compound_add (compound name or path, tree), explode (compound), compound_props (compound, name, category, tasks, author, description), compound_export (compound, directory, name, version), "
      "expose (parameter, compound, name), attribute (target, operation list|add|remove|rename|always_evaluated, name, type bool|integer|scalar|vector3|color|location|rotation|shape, context point|edge|polygon|singleton, array), "
-     "sim_state (target, frame, or clear), transfer (operator, to), promote (operator), simulate (target cloud, start, end: steps frames, returns the point count per frame), read (target, attribute, limit: attribute values), plexus (name, points, neighbors, radius, distance, amplitude, speed: a complete ICE plexus: drifting points joined by strands to their nearest neighbours).",
+     "sim_state (target, frame, or clear), transfer (operator, to), promote (operator), simulate (target cloud, start, end: steps frames, returns the point count per frame), read (target, attribute, limit: attribute values), plexus (name, points, neighbors, radius, distance, amplitude, speed, node_size, line_width: a complete ICE plexus: drifting points joined by strands to their nearest neighbours).",
      _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect", "graph", "disconnect", "add_port", "remove_port", "delete_node", "clean", "mute", "comment", "compound_create", "compound_add", "explode", "compound_props", "compound_export", "expose", "attribute", "sim_state", "transfer", "promote", "simulate", "read", "plexus"]}, "target": {"type": "string"}, "compound": {"type": "string"},
          "query": {"type": "string"}, "operator": {"type": "string"}, "tree": {"type": "string"}, "preset": {"type": "string"}, "input_port": {"type": "string"}, "output_port": {"type": "string"},
-         "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": "array", "items": {"type": "string"}}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "points": {"type": "integer"}, "neighbors": {"type": "integer"}, "radius": {"type": "number"}, "distance": {"type": "number"}, "amplitude": {"type": "number"}, "speed": {"type": "number"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
+         "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": "array", "items": {"type": "string"}}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "points": {"type": "integer"}, "neighbors": {"type": "integer"}, "radius": {"type": "number"}, "distance": {"type": "number"}, "amplitude": {"type": "number"}, "speed": {"type": "number"}, "node_size": {"type": "number"}, "line_width": {"type": "number"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
 
