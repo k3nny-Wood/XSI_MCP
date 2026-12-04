@@ -917,7 +917,9 @@ GENMODEL = r'''
 action = ARGS.get("action", "status")
 if not hasattr(Application, "XsiGenModelStatus"):
     raise Exception("the XsiGenModel add-on is not loaded")
-if action == "views":
+if action == "front":
+    result = {"folder": str(Application.XsiGenModelFront(ARGS.get("prompt", ""), int(ARGS.get("seed", -1)))), "note": "makes only the front picture from the prompt; poll with action status"}
+elif action == "views":
     result = {"folder": str(Application.XsiGenModelViews(ARGS.get("image", ""), ARGS.get("prompt", ""), int(ARGS.get("seed", -1)))), "note": "the four-view job runs in the background: poll with action status"}
 elif action == "mesh":
     result = {"folder": str(Application.XsiGenModelMesh(bool(ARGS.get("quick", False)), ARGS.get("name", ""), int(ARGS.get("faces", 0)), int(ARGS.get("texture_size", 0)), int(ARGS.get("seed", -1)))),
@@ -1012,7 +1014,7 @@ TOOLS = [
     ("xsi_genmodel", "AI model generation (XsiGenModel add-on, ComfyUI): a textured 3D model from a picture or a description. action views (image = the front view picture, or prompt = a description; "
      "seed): makes the four views; then mesh (quick = from the front picture alone, name, faces, texture_size, seed): builds a textured GLB from the views and imports it; status (poll: state, stage, message, "
      "fraction, outputs; the jobs take minutes), cancel, import (file: a GLB, default the last generated). Replace a view first by setting the page's View_front/right/back/left parameters (GenModel property).",
-     _o({"action": {"type": "string", "enum": ["views", "mesh", "status", "cancel", "import"]}, "image": {"type": "string"}, "prompt": {"type": "string"}, "name": {"type": "string"},
+     _o({"action": {"type": "string", "enum": ["front", "views", "mesh", "status", "cancel", "import"]}, "image": {"type": "string"}, "prompt": {"type": "string"}, "name": {"type": "string"},
          "quick": {"type": "boolean"}, "faces": {"type": "integer"}, "texture_size": {"type": "integer"}, "seed": {"type": "integer"}, "file": {"type": "string"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
