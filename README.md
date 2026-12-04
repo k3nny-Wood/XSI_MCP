@@ -9,8 +9,8 @@ Claude  <--stdio MCP-->  mcp_server.py  <--127.0.0.1 + token-->  XsiMcp.py (plug
 ## Set up
 
 1. Install `dist/XsiMcp-1.0.xsiaddon` (File > Add-on > Manager), or point a workgroup at `workgroup/`.
-2. In Softimage run `XsiMcpStart` (Script Editor: `Application.XsiMcpStart()`). `XsiMcpStart(True)` also starts it with Softimage from now on.
-   `XsiMcpStop` turns it off; `XsiMcpStatus` tells where it stands.
+2. Nothing else to do in Softimage: the server starts with it. `XsiMcpStop(True)` stops it and keeps it off from then on; `XsiMcpStart` turns it back on.
+   `XsiMcpStop` alone stops it for the session; `XsiMcpStatus` tells where it stands.
 3. Register the server with Claude Code: `claude mcp add softimage -- python "E:\CLAUDE PROJECTS\XSI_MCP\mcp_server.py"`.
 
 Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs in Softimage's own Python 2.7.

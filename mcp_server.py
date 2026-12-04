@@ -1,7 +1,7 @@
 """MCP server (stdio) that lets an AI drive Softimage through the XsiMcp plugin.
 
 Register it with Claude Code:   claude mcp add softimage -- python "E:\\CLAUDE PROJECTS\\XSI_MCP\\mcp_server.py"
-In Softimage run the command XsiMcpStart (once; XsiMcpStart(True) also starts it with Softimage from now on).
+The plugin starts the Softimage side by itself; XsiMcpStart starts it by hand, XsiMcpStop(True) keeps it off.
 Standard library only. Environment: XSIMCP_DIR overrides where the plugin writes server.json.
 """
 import base64
@@ -33,8 +33,8 @@ def load_config():
         return None
 
 
-NOT_RUNNING = ("Softimage is not listening. Start Softimage and run the command XsiMcpStart (Script Editor: Application.XsiMcpStart()), "
-               "or XsiMcpStart(True) to start it with Softimage from now on.")
+NOT_RUNNING = ("Softimage is not listening. Start Softimage (the plugin starts with it), or run the command XsiMcpStart (Script Editor: Application.XsiMcpStart()) "
+               "if it was stopped (XsiMcpStop(True) turns the automatic start off).")
 
 
 def call(op, timeout=60.0, **fields):

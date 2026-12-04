@@ -5,8 +5,8 @@
 # The port and a random token are written to <dir>\server.json (dir: %XSIMCP_DIR%, else %APPDATA%\XsiMcp); every request must carry
 # the token, so only programs of the same user can use it.
 #
-# It is off until asked for: run the command XsiMcpStart (XsiMcpStart(True) also starts it with Softimage from now on);
-# XsiMcpStop turns it off.
+# It starts with Softimage. XsiMcpStop turns it off for this session; XsiMcpStop(True) also keeps it off from now on (a file called
+# "disabled" in the folder above), and XsiMcpStart turns it back on (and removes that file).
 #
 # Softimage loads a plugin file more than once, into separate namespaces, and drops the first: so everything that must live on
 # (the socket, the threads, the queue) is one Server object kept on `sys`, whose methods use nothing from the module's globals.
@@ -304,7 +304,7 @@ def XSILoadPlugin(in_reg):
     in_reg.RegisterCommand("XsiMcpStatus", "XsiMcpStatus")
     in_reg.RegisterTimerEvent("XsiMcpPump", 100, 0)
     server = _server()
-    if os.path.exists(os.path.join(server.directory(), "autostart")):
+    if not os.path.exists(os.path.join(server.directory(), "disabled")):
         server.start()
     return true
 
@@ -319,27 +319,30 @@ def XsiMcpStart_Init(in_ctxt):
     cmd = in_ctxt.Source
     cmd.Description = "Starts the AI (MCP) server inside Softimage"
     cmd.ReturnValue = true
-    cmd.Arguments.Add("Autostart", false)   # true: start with Softimage from now on
     return true
 
 
-def XsiMcpStart_Execute(Autostart=false):
+def XsiMcpStart_Execute():
     server = _server()
-    marker = os.path.join(server.directory(), "autostart")
-    if Autostart and not os.path.exists(marker):
-        open(marker, "w").close()
-    if not Autostart and os.path.exists(marker):
-        os.remove(marker)
+    marker = os.path.join(server.directory(), "disabled")
+    if os.path.exists(marker):
+        os.remove(marker)   # it starts with Softimage again
     return server.start()
 
 
 def XsiMcpStop_Init(in_ctxt):
-    in_ctxt.Source.Description = "Stops the AI (MCP) server"
+    in_ctxt.Source.Description = "Stops the AI (MCP) server (Keep=true: and does not start it with Softimage any more)"
+    in_ctxt.Source.Arguments.Add("Keep", false)
     return true
 
 
-def XsiMcpStop_Execute():
-    _server().stop()
+def XsiMcpStop_Execute(Keep=false):
+    server = _server()
+    if Keep:
+        marker = os.path.join(server.directory(), "disabled")
+        if not os.path.exists(marker):
+            open(marker, "w").close()
+    server.stop()
     return "stopped"
 
 
