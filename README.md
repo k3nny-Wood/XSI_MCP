@@ -47,6 +47,9 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_envelope` | envelopes and weights: apply, add / remove deformers, read, set (replace / add / scale on chosen points, kept at 100%), smooth, normalize, prune, limit influences, mirror, copy from another mesh, reference pose |
 | `xsi_genmodel` | drive the XsiGenModel add-on: picture, views, mesh, status, cancel, import |
 | `xsi_uv` | UVs: projections, unwrap at seams or by angle (its own flattening, up to 20,000 polygons), Softimage's Unfold with seams, pack, move / scale / rotate / fit / flip, set, copy from another mesh, point textures at a set, a picture of the layout |
+| `xsi_fcurve` | read and edit animation curves: keys, interpolation, tangents, extrapolation, move / scale in time and value, delete, sample |
+| `xsi_shape` | shape keys (blend shapes) with additive weight sliders on mixer tracks: add from a target mesh or point offsets, set, key, remove |
+| `xsi_path` / `xsi_plot` | path animation on a curve; bake constraints and paths into transform keys |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).

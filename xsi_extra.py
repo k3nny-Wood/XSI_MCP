@@ -3,6 +3,7 @@
 # (ARGS is defined by the server); mcp_server.py adds TOOLS to its list and looks the snippets up in SNIPPETS.
 import json
 
+import xsi_anim
 import xsi_rig
 
 COMMON = r'''
@@ -1043,9 +1044,11 @@ TOOLS = [
 ]
 
 
-# rigging tools live in their own file
+# rigging and animation tools live in their own files
 SNIPPETS.update(xsi_rig.SNIPPETS)
 TOOLS += xsi_rig.TOOLS
+SNIPPETS.update(xsi_anim.SNIPPETS)
+TOOLS += xsi_anim.TOOLS
 
 
 def build(name, args):
