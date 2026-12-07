@@ -154,40 +154,60 @@ print("ok " + what)
 '''
 
 RENDER = r'''
-import os
+import os, time
 path = ARGS.get("path") or os.path.join(os.environ.get("TEMP", "."), "xsimcp_render")
-if not os.path.isdir(os.path.dirname(path) or "."):
-    os.makedirs(os.path.dirname(path))
+path = os.path.normpath(os.path.abspath(path))
+if os.path.splitext(path)[1].lower() in (".png", ".jpg", ".bmp", ".tif", ".tga", ".exr"):
+    path = os.path.splitext(path)[0]
+folder, base = os.path.split(path)
+if not os.path.isdir(folder):
+    os.makedirs(folder)
 pas = Application.Dictionary.GetObject("Passes.Default_Pass")
-if ARGS.get("width"):
-    pas.Parameters("ImageWidth").Value = int(ARGS["width"])
-if ARGS.get("height"):
-    pas.Parameters("ImageHeight").Value = int(ARGS["height"])
-if ARGS.get("camera"):
-    pas.Parameters("Camera").Value = ARGS["camera"]
-main = Application.Dictionary.GetObject("Passes.Default_Pass.Main")
-main.Parameters("Filename").Value = path
-main.Parameters("Format").Value = ARGS.get("format", "png")
-if ARGS.get("frame") is not None:
-    Application.SetValue("PlayControl.Current", float(ARGS["frame"]))
-frame = Application.GetValue("PlayControl.Current")
-# RenderPass renders the pass's own frame range (the frame arguments of the command are rejected), so squeeze the range to this one frame and put it back after
-saved = [(n, pas.Parameters(n).Value) for n in ("FrameRangeSource", "FrameStart", "FrameEnd", "FrameStep", "FrameSet")]
+if ARGS.get("pass"):
+    pas = find(ARGS["pass"] if "." in ARGS["pass"] else "Passes." + ARGS["pass"])
+main = Application.Dictionary.GetObject(pas.FullName + ".Main")
+frame = ARGS.get("frame")
+frame = int(round(float(Application.GetValue("PlayControl.Current") if frame is None else frame)))
+saved = []
+def put(obj, name, value):
+    p = obj.Parameters(name)
+    saved.append((p, p.Value))
+    p.Value = value
+started = time.time()
 try:
-    f = int(round(frame))
-    pas.Parameters("FrameRangeSource").Value = 3   # the pass's own range
-    pas.Parameters("FrameStart").Value = f
-    pas.Parameters("FrameEnd").Value = f
-    pas.Parameters("FrameStep").Value = 1
-    pas.Parameters("FrameSet").Value = str(f)
-    Application.RenderPass("Passes.Default_Pass")
+    if ARGS.get("width") or ARGS.get("height"):
+        # the pass only has its own size when it overrides the scene's image format
+        w, h = pas.Parameters("ImageWidth").Value, pas.Parameters("ImageHeight").Value
+        if not pas.Parameters("ImageFormatOverride").Value:
+            scene_format = Application.ActiveProject.ActiveScene.PassContainer.Properties("Scene Render Options")
+            if scene_format is not None:
+                w, h = scene_format.Parameters("ImageWidth").Value, scene_format.Parameters("ImageHeight").Value
+        new_w, new_h = ARGS.get("width"), ARGS.get("height")
+        new_w = int(new_w or round(new_h * float(w) / h))
+        new_h = int(new_h or round(new_w * float(h) / w))
+        put(pas, "ImageFormatOverride", True)
+        put(pas, "ImageLockAspectRatio", False)
+        put(pas, "ImageWidth", new_w)
+        put(pas, "ImageHeight", new_h)
+        put(pas, "ImageAspectRatio", float(new_w) * pas.Parameters("ImagePixelRatio").Value / new_h)
+    if ARGS.get("camera"):
+        put(pas, "Camera", ARGS["camera"])
+    put(main, "Filename", path)
+    put(main, "Format", ARGS.get("format", "png"))
+    Application.RenderPasses(pas.FullName, frame, frame, 1)
 finally:
-    for n, v in saved:
+    for p, v in reversed(saved):
         try:
-            pas.Parameters(n).Value = v
+            p.Value = v
         except Exception:
             pass
-result = {"resolved": main.Parameters("ResolvedFilename").Value, "frame": frame}
+# Softimage's ResolvedFilename does not follow the frame that was rendered, so look for what was written
+written = [os.path.join(folder, n) for n in os.listdir(folder) if n.lower().startswith(base.lower() + ".")]
+written = [f for f in written if os.path.getmtime(f) >= started - 2]
+if not written:
+    raise Exception("the render finished but wrote no file at " + path + ".* (see the script log)")
+written.sort(key=os.path.getmtime)
+result = {"file": written[-1], "frame": frame, "pass": pas.FullName}
 '''
 
 CURVE = r'''
@@ -966,8 +986,9 @@ TOOLS = [
          "near": {"type": "number"}, "far": {"type": "number"}, "use_in_viewport": {"type": "boolean"}})),
     ("xsi_view", "Viewport control: frame_all, frame_selection, display (camera = view camera name e.g. Camera, mode = Wireframe|Shaded|Textured|Realtime...), camera (name: look through it).",
      _o({"action": {"type": "string", "enum": ["frame_all", "frame_selection", "display", "camera"]}, "mode": {"type": "string"}, "camera": {"type": "string"}, "name": {"type": "string"}})),
-    ("xsi_render", "Render one frame with the current pass and return the image (BMP/PNG file as set by the pass; path = output file base name, width, height, camera, frame). Can take a while.",
-     _o({"path": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "camera": {"type": "string"}, "frame": {"type": "number"}})),
+    ("xsi_render", "Render one frame of a pass and return the image. frame (default: current), width / height (one alone keeps the aspect), camera, pass (default Default_Pass), "
+     "path = output base name (the frame number and extension are added; default in %TEMP%), format png (default) or bmp. The pass settings are put back afterwards. Can take a while.",
+     _o({"path": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "camera": {"type": "string"}, "frame": {"type": "number"}, "pass": {"type": "string"}, "format": {"type": "string", "enum": ["png", "bmp"]}})),
     ("xsi_curve", "NURBS curves and surfaces. create (points [[x,y,z],...] with degree/closed, or shape Circle|Square|Arc|Spiral...), revolve (curve; revolves around world Y at the origin, "
      "angle degrees, subdivisions), extrude (curve), loft (curves: 2+).",
      _o({"action": {"type": "string", "enum": ["create", "revolve", "extrude", "loft"]}, "name": {"type": "string"}, "points": {"type": "array"}, "degree": {"type": "integer"},

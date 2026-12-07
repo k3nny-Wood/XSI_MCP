@@ -155,6 +155,13 @@ r, t = tool("xsi_ice", action="read", target="mcpgrid", attribute="PointPosition
 check(not r["isError"] and "count" in t, "xsi_ice reads attribute data", t)
 r, t = tool("xsi_ice", action="simulate", target="pointcloud", start=1, end=4)
 check(not r["isError"] and "points_per_frame" in t, "xsi_ice simulate", t)
+tool("xsi_scene_file", op="new")
+tool("xsi_create", type="Cube", name="mcprender")
+r, t = tool("xsi_render", width=160, height=90, frame=4)
+png = [base64.b64decode(c["data"]) for c in r["content"] if c["type"] == "image"]
+check(not r["isError"] and '.4.png' in t and png and png[0][16:24] == (160).to_bytes(4, "big") + (90).to_bytes(4, "big"), "xsi_render renders the one frame asked for, at the size asked for", t)
+r, t = tool("xsi_run", code="p = Application.Dictionary.GetObject('Passes.Default_Pass')\nresult = [p.Parameters('ImageFormatOverride').Value, p.Parameters('ImageWidth').Value]")
+check("1920" in t and "false" in t.lower(), "xsi_render puts the pass settings back", t)
 r, t = tool("xsi_scene_file", op="new")
 check(not r["isError"], "new scene", t)
 server.stdin.close()

@@ -442,9 +442,7 @@ def png_bytes(width, height, bgra):
 
 def render_image(info):
     """PNG bytes of the file xsi_render wrote (PNG as is; 24/32-bit BMP converted), or None."""
-    import glob
-    resolved = str(info.get("resolved", ""))
-    candidates = [resolved] + sorted(glob.glob(os.path.splitext(resolved)[0] + "*"), key=os.path.getmtime, reverse=True) if resolved else []
+    candidates = [str(info["file"])] if info.get("file") else []
     for path in candidates:
         try:
             if not os.path.isfile(path):
