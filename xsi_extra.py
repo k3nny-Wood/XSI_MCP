@@ -5,6 +5,7 @@ import json
 
 import xsi_anim
 import xsi_rig
+import xsi_scene
 
 COMMON = r'''
 import win32com.client
@@ -1044,11 +1045,13 @@ TOOLS = [
 ]
 
 
-# rigging and animation tools live in their own files
+# rigging, animation and scene organisation tools live in their own files
 SNIPPETS.update(xsi_rig.SNIPPETS)
 TOOLS += xsi_rig.TOOLS
 SNIPPETS.update(xsi_anim.SNIPPETS)
 TOOLS += xsi_anim.TOOLS
+SNIPPETS.update(xsi_scene.SNIPPETS)
+TOOLS += xsi_scene.TOOLS
 
 
 def build(name, args):

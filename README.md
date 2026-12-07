@@ -50,6 +50,8 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_fcurve` | read and edit animation curves: keys, interpolation, tangents, extrapolation, move / scale in time and value, delete, sample |
 | `xsi_shape` | shape keys (blend shapes) with additive weight sliders on mixer tracks: add from a target mesh or point offsets, set, key, remove |
 | `xsi_path` / `xsi_plot` | path animation on a curve; bake constraints and paths into transform keys |
+| `xsi_model` | models: create, move objects in and out, dissolve, export, import or reference, instances, offload / reload / update referenced models |
+| `xsi_pass` | render passes: create, camera / size / frames, partitions, per-pass visibility, material and parameter overrides, framebuffers, render options, render a frame range |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).
