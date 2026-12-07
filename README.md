@@ -46,6 +46,7 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_ice` | ICE: compounds (list, apply, add, bind, params, mute, remove), particles (an emitting point cloud, wired up) with simulate / sim_state, hand-built trees (tree, node, get_data, set_data, connect, disconnect, ports, delete_node, clean, graph, comment), compounds (create, explode, properties, expose ports, export, add), custom attributes (add / remove / rename / list), read attribute data, transfer / promote trees |
 | `xsi_envelope` | envelopes and weights: apply, add / remove deformers, read, set (replace / add / scale on chosen points, kept at 100%), smooth, normalize, prune, limit influences, mirror, copy from another mesh, reference pose |
 | `xsi_genmodel` | drive the XsiGenModel add-on: picture, views, mesh, status, cancel, import |
+| `xsi_uv` | UVs: projections, unwrap at seams or by angle (its own flattening, up to 20,000 polygons), Softimage's Unfold with seams, pack, move / scale / rotate / fit / flip, set, copy from another mesh, point textures at a set, a picture of the layout |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).
@@ -67,4 +68,4 @@ Anything else is a script: `xsi_run` reaches the whole Softimage object model an
 
 ## Test
 
-With a Softimage that has run `XsiMcpStart`: `python tools/smoke.py` (29 checks: tools, scripts and errors, scene, parameters, selection, screenshot, a blocking dialog named and dismissed). `python tools/xsirun.py "result = 1 + 1"` runs one snippet.
+With a Softimage that has run `XsiMcpStart`: `python tools/smoke.py` ( tools, scripts and errors, scene, parameters, selection, screenshot, a blocking dialog named and dismissed). `python tools/xsirun.py "result = 1 + 1"` runs one snippet.

@@ -471,6 +471,39 @@ def render_image(info):
     return None
 
 
+def uv_picture(faces, size):
+    """PNG of UV polygons: the 0-1 square (lighter) with its grid, polygon edges drawn over it."""
+    size = max(64, min(2048, size))
+    lo_u = min([0.0] + [p[0] for f in faces for p in f])
+    lo_v = min([0.0] + [p[1] for f in faces for p in f])
+    span = max([1.0 - lo_u, 1.0 - lo_v] + [max(p[0] - lo_u, p[1] - lo_v) for f in faces for p in f])
+    scale = (size - 1) / span
+    out = bytearray(bytes((48, 48, 48, 255)) * (size * size))
+
+    def at(u, v):
+        return int(round((u - lo_u) * scale)), size - 1 - int(round((v - lo_v) * scale))
+
+    def line(a, b, colour):
+        (x0, y0), (x1, y1) = a, b
+        n = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for i in range(n + 1):
+            x, y = x0 + (x1 - x0) * i // n, y0 + (y1 - y0) * i // n
+            if 0 <= x < size and 0 <= y < size:
+                out[(y * size + x) * 4:(y * size + x) * 4 + 4] = colour
+
+    (left, bottom), (right, top) = at(0, 0), at(1, 1)
+    for y in range(max(0, top), min(size, bottom + 1)):
+        out[(y * size + left) * 4:(y * size + right + 1) * 4] = bytes((72, 72, 72, 255)) * (right - left + 1)
+    for k in range(11):
+        c = bytes((150, 150, 150, 255)) if k in (0, 10) else bytes((92, 92, 92, 255))
+        line(at(k / 10.0, 0), at(k / 10.0, 1), c)
+        line(at(0, k / 10.0), at(1, k / 10.0), c)
+    for f in faces:
+        for i in range(len(f)):
+            line(at(*f[i]), at(*f[(i + 1) % len(f)]), bytes((80, 220, 255, 255)))     # BGRA: amber
+    return png_bytes(size, size, bytes(out))
+
+
 def capture_window(pid):
     """PNG bytes of Softimage's main window (PrintWindow: only that window's own pixels), or a message."""
     from ctypes import wintypes as W
@@ -772,6 +805,10 @@ def call_tool(name, args):
         image = None
         if name == "xsi_render" and reply.get("ok"):
             image = render_image(reply.get("result") or {})
+        if name == "xsi_uv" and args.get("action") == "layout" and reply.get("ok"):
+            result = reply.get("result") or {}
+            image = uv_picture(result.get("layout") or [], int(result.get("size", 800)))
+            reply["result"] = {"uv_set": result.get("uv_set"), "polygons_drawn": len(result.get("layout") or [])}
         return tool_result(text_of(reply), image, error=not reply.get("ok"))
     if name not in table:
         return tool_result("unknown tool " + name, error=True)
