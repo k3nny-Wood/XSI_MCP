@@ -5,6 +5,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 server = subprocess.Popen([sys.executable, os.path.join(here, "..", "mcp_server.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -233,6 +235,44 @@ check(not r["isError"] and before == after and cns.strip().endswith("0"), "xsi_p
 tool("xsi_undo", action="undo")
 r, cns = tool("xsi_run", code="result = Application.Dictionary.GetObject('mcprider').Kinematics.Constraints.Count")
 check(cns.strip().endswith("1"), "one undo takes back a plot", cns)
+tool("xsi_scene_file", op="new")
+tool("xsi_create", type="Cube", name="mcpmisc")
+r, t = tool("xsi_mesh_info", target="mcpmisc")
+check(not r["isError"] and '"polygons": 6' in t, "xsi_mesh_info counts a cube", t)
+r, t = tool("xsi_view", action="frame_all")
+r2, t2 = tool("xsi_view", action="display", mode="Shaded")
+check(not r["isError"] and not r2["isError"], "xsi_view frames and sets the display mode", t + t2)
+tool("xsi_create", type="Null", name="mcpfollow")
+tool("xsi_constrain", type="Position", object="mcpfollow", to="mcpmisc")
+tool("xsi_transform", target="mcpmisc", position=[3, 2, 1])
+r, t = tool("xsi_run", code="t = Application.Dictionary.GetObject('mcpfollow').Kinematics.Global.GetTransform2(1)\nresult = [round(t.PosX), round(t.PosY), round(t.PosZ)]")
+check(json.loads(t) == [3, 2, 1], "xsi_constrain: a position constraint follows its target", t)
+r, t = tool("xsi_run", code="result = Application.Commands('XsiExport') is not None")
+if "true" in t.lower():
+    fbx = os.path.join(tempfile.gettempdir(), "xsimcp_smoke.fbx")
+    r, t = tool("xsi_import_export", direction="export", path=fbx, selection_only=False)
+    r2, t2 = tool("xsi_import_export", direction="import", path=fbx)
+    check(not r["isError"] and "written" in t and not r2["isError"] and "imported" in t2, "xsi_import_export writes an FBX and reads it back", t + t2)
+else:
+    print("skip xsi_import_export (the XsiFbx add-on is not loaded)")
+r, t = tool("xsi_genmodel", action="status")
+check("XsiGenModel add-on is not loaded" in t if r["isError"] else "{" in t, "xsi_genmodel answers (or says the add-on is missing)", t)
+# a pick session holds a request up until Esc: send both without waiting for the first answer
+ident += 1
+waiting = ident
+server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": waiting, "method": "tools/call", "params": {"name": "xsi_run", "arguments": {"code": "Application.PickElement()", "timeout": 90}}}) + "\n")
+server.stdin.flush()
+time.sleep(4)
+ident += 1
+server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": ident, "method": "tools/call", "params": {"name": "xsi_cancel", "arguments": {}}}) + "\n")
+server.stdin.flush()
+answers = {}
+for _ in range(2):
+    reply = json.loads(server.stdout.readline())
+    answers[reply["id"]] = reply["result"]["content"][0]["text"]
+check("Esc sent. 1 script(s) were running" in answers.get(ident, "") and waiting in answers, "xsi_cancel ends a pick session", str(answers))
+r, t = tool("xsi_run", code="result = 6 * 7")
+check("42" in t, "Softimage answers after the cancelled pick", t)
 r, t = tool("xsi_scene_file", op="new")
 check(not r["isError"], "new scene", t)
 server.stdin.close()

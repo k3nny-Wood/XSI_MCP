@@ -14,12 +14,13 @@ softimage = os.environ.get('XSI_BIN', r'C:\Program Files\Autodesk\Softimage 2015
 version = '1.0'
 plugin_file = os.path.join(root, 'workgroup', 'Addons', 'XsiMcp', 'Application', 'Plugins', 'XsiMcp.py')
 
-# only the plugin and its note go in
+# the two plugins and the note go in
 addon = os.path.join(root, 'build', 'package', 'XsiMcp')
 shutil.rmtree(addon, ignore_errors=True)
 plugins = os.path.join(addon, 'Application', 'Plugins')
 os.makedirs(plugins)
 shutil.copy(plugin_file, plugins)
+shutil.copy(os.path.join(os.path.dirname(plugin_file), 'XsiPlexus.py'), plugins)
 shutil.copy(os.path.join(root, 'README.md'), os.path.join(addon, 'README.txt'))
 
 dist = os.path.join(root, 'dist')
@@ -59,7 +60,7 @@ for folder, _, names in os.walk(addon):
 lines += ['a.DefaultInstallationPath = siUserAddonPath',
           'a.SubDirectory = "XsiMcp"',
           'a.SetAddonDetail "Name", "XSI MCP"',
-          'a.SetAddonDetail "Description", "Lets an AI (Claude, through the MCP server in mcp_server.py) drive Softimage: run scripts, read and change the scene, screenshots. Off until the command XsiMcpStart is run."',
+          'a.SetAddonDetail "Description", "Lets an AI (Claude, through the MCP server in mcp_server.py) drive Softimage: run scripts, read and change the scene, screenshots. The server starts with Softimage (XsiMcpStop(True) turns that off). Also adds the Plexus command."',
           'a.SetAddonDetail "URL", ""',
           'a.Save "%s"' % package]
 batch(os.path.join(work, 'pack'), '\n'.join(lines))
@@ -71,9 +72,10 @@ installed = [os.path.relpath(os.path.join(d, n), home) for d, _, names in os.wal
 print('installed files:', installed)
 # a new start must load it and offer its commands
 said = batch(home, 'For Each p In Application.Plugins\n    If p.Name = "XsiMcp" Then Say "loaded " & p.Loaded & " " & p.Major & "." & p.Minor\nNext\n'
-                   'Set c = Application.Commands("XsiMcpStart")\nSay "command " & c.Name')
+                   'Set c = Application.Commands("XsiMcpStart")\nSay "command " & c.Name\n'
+                   'Set c = Application.Commands("Plexus")\nSay "plexus " & c.Name')
 print(said)
 shutil.rmtree(work, ignore_errors=True)
-ok = 'loaded True' in said and 'command XsiMcpStart' in said
+ok = 'loaded True' in said and 'command XsiMcpStart' in said and 'plexus Plexus' in said
 print(('Package ready: %s (%d bytes)' % (package, os.path.getsize(package))) if ok else 'The installed package did not load')
 sys.exit(0 if ok else 1)
