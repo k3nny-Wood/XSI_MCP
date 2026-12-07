@@ -3,6 +3,8 @@
 # (ARGS is defined by the server); mcp_server.py adds TOOLS to its list and looks the snippets up in SNIPPETS.
 import json
 
+import xsi_rig
+
 COMMON = r'''
 import win32com.client
 K = win32com.client.constants
@@ -1039,6 +1041,11 @@ TOOLS = [
          "quick": {"type": "boolean"}, "faces": {"type": "integer"}, "texture_size": {"type": "integer"}, "seed": {"type": "integer"}, "file": {"type": "string"}})),
     ("xsi_project", "Scene, project, frame, selection and material overview.", _o({})),
 ]
+
+
+# rigging tools live in their own file
+SNIPPETS.update(xsi_rig.SNIPPETS)
+TOOLS += xsi_rig.TOOLS
 
 
 def build(name, args):
