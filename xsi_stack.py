@@ -81,8 +81,21 @@ DEFORM = r'''
 SINGLE = {"bend": "Bend", "twist": "Twist", "taper": "Taper", "push": "Push", "smooth": "Smooth", "randomize": "Randomize",
           "bulge": "Bulge", "shear": "Shear", "fold": "Fold", "qstretch": "QStretch"}
 PAIRED = {"shrinkwrap": "ShrinkWrap", "curve": "CrvDeform", "surface": "SrfDeform", "wave": "Wave", "lattice": "Lattice"}
+REGIONS = {"modeling": "modelingmarker", "shape": "shapemarker", "animation": "animationmarker", "secondary_shape": "secondaryshapemarker"}
 def stack(o):
     return [op for op in o.ActivePrimitive.ConstructionHistory if "marker" not in op.Type]
+def listing(o, full):
+    # top of the stack first; the operators of a region are listed under its marker
+    out, region = [], None
+    for op in o.ActivePrimitive.ConstructionHistory:
+        if "marker" in op.Type:
+            region = [k for k, v in REGIONS.items() if v == op.Type][0]
+            continue
+        d = describe(op, full and op.Type != "geom")
+        if op.Type != "geom":
+            d["region"] = region
+        out.append(d)
+    return out
 def values(op):
     out = {}
     for p in op.Parameters:
@@ -133,7 +146,7 @@ def target(o):
 action = ARGS.get("action", "list")
 if action == "list":
     o = find(ARGS["object"])
-    result = {"object": o.FullName, "stack": [describe(op, bool(ARGS.get("parameters_too", True)) and op.Type != "geom") for op in stack(o)]}
+    result = {"object": o.FullName, "stack": listing(o, bool(ARGS.get("parameters_too", True)))}
 else:
     undo_begin("MCP deform " + action)
     try:
@@ -143,7 +156,11 @@ else:
             before = [op.FullName for op in stack(o)]
             created = None
             deformer = find(ARGS["deformer"]) if ARGS.get("deformer") else None
-            mode = ("siPersistentOperation", None, 0)
+            region = ARGS.get("region", "modeling")
+            if region not in REGIONS:
+                raise Exception("region must be one of: " + ", ".join(sorted(REGIONS)))
+            mode = ("siPersistentOperation", None, ["modeling", "shape", "animation", "secondary_shape"].index(region))
+            controls = []
             if kind in SINGLE:
                 Application.ApplyOp(SINGLE[kind], target(o), 3, *mode)
             elif kind == "lattice" and deformer is None:
@@ -162,6 +179,44 @@ else:
                 if deformer is None:
                     raise Exception("give deformer (the %s object)" % kind)
                 Application.ApplyOp(PAIRED[kind], target(o) + ";" + deformer.FullName, 3, *mode)
+            elif kind == "volume":
+                if deformer is None:
+                    Application.GetPrimVolumeDeform("SphereVolume", target(o))
+                    deformer = created = Application.Selection(0)
+                else:
+                    if deformer.Type != "volume_deform":
+                        raise Exception(deformer.Name + " is not a volume deformer")
+                    Application.ApplyPropVolumeOp("PropVolume", target(o) + ";" + deformer.FullName)
+                if ARGS.get("center") or ARGS.get("radius"):
+                    # in edit mode the volume can be placed without dragging the points along
+                    Application.TogglePropVolume(deformer.FullName)
+                    try:
+                        if ARGS.get("radius"):
+                            deformer.ActivePrimitive.Parameters("radius").Value = float(ARGS["radius"])
+                        if ARGS.get("center"):
+                            for par, val in zip(("posx", "posy", "posz"), ARGS["center"]):
+                                deformer.Kinematics.Global.Parameters(par).Value = val
+                        o.ActivePrimitive.Geometry.Points.PositionArray   # evaluate while still in edit mode
+                    finally:
+                        Application.TogglePropVolume(deformer.FullName)
+            elif kind == "spine":
+                if deformer is None:
+                    raise Exception("give deformer (the spine curve)")
+                if ARGS.get("points") or ARGS.get("cluster"):
+                    raise Exception("a spine deforms the whole object; leave points and cluster out")
+                Application.ApplyDeformBySpine(o.FullName + ";" + deformer.FullName)
+                if ARGS.get("controls"):   # a null per curve point, clustered in the animation region
+                    geo = deformer.ActivePrimitive.Geometry
+                    pos = geo.Points.PositionArray
+                    for i in range(len(pos[0])):
+                        v = XSIMath.CreateVector3(pos[0][i], pos[1][i], pos[2][i])
+                        v.MulByTransformationInPlace(deformer.Kinematics.Global.Transform)
+                        null = Application.ActiveSceneRoot.AddNull("%s_ctl%d" % (deformer.Name, i))
+                        for par, val in zip(("posx", "posy", "posz"), (v.X, v.Y, v.Z)):
+                            null.Kinematics.Global.Parameters(par).Value = val
+                        cl = geo.AddCluster("pnt", "Ctl%d" % i, [i])
+                        Application.ApplyOp("ClusterCenter", cl.FullName + ";" + null.FullName, 3, "siPersistentOperation", None, 2)
+                        controls.append(null.FullName)
             elif kind == "cage":
                 if deformer is None:
                     raise Exception("give deformer (the cage mesh)")
@@ -182,7 +237,7 @@ else:
                         deformer.Kinematics.Global.Parameters(par).Value = val
                 Application.ApplyOp("ClusterCenter", what + ";" + deformer.FullName, 3, *mode)
             else:
-                raise Exception("type must be one of: " + ", ".join(sorted(list(SINGLE) + list(PAIRED) + ["cage", "cluster_center"])))
+                raise Exception("type must be one of: " + ", ".join(sorted(list(SINGLE) + list(PAIRED) + ["cage", "cluster_center", "volume", "spine"])))
             new = [op for op in stack(o) if op.FullName not in before]
             if not new:
                 raise Exception("Softimage added no operator")
@@ -194,6 +249,35 @@ else:
             result = describe(op, True)
             if created is not None:
                 result["created"] = created.FullName
+            if kind == "volume":
+                result["radius"] = deformer.ActivePrimitive.Parameters("radius").Value
+            if controls:
+                result["controls"] = controls
+        elif action == "reorder":
+            o = find(ARGS["object"])
+            op = operator(ARGS["operator"])
+            where = [k for k in ("before", "after", "region") if ARGS.get(k)]
+            if len(where) != 1:
+                raise Exception("give one of before, after or region")
+            where = where[0]
+            history = dict((x.Type, x) for x in o.ActivePrimitive.ConstructionHistory if "marker" in x.Type)
+            if where == "region":
+                if ARGS["region"] not in REGIONS:
+                    raise Exception("region must be one of: " + ", ".join(sorted(REGIONS)))
+                ref = history[REGIONS[ARGS["region"]]]
+            else:
+                ref = operator(ARGS[where])
+            mine = [x.FullName for x in stack(o)]
+            for x in [op] + ([] if where == "region" else [ref]):
+                if x.FullName not in mine:
+                    raise Exception("%s is not in the stack of %s" % (x.FullName, o.Name))
+                if x.Type == "geom":
+                    raise Exception("the geometry stays at the bottom of the stack")
+            if op.FullName == ref.FullName:
+                raise Exception("give two different operators")
+            move = Application.MoveOperatorAfter if where == "after" else Application.MoveOperatorBefore
+            move(o.ActivePrimitive.FullName, op.FullName, ref.FullName)
+            result = {"object": o.FullName, "stack": listing(o, False)}
         elif action == "set":
             op = operator(ARGS["operator"])
             set_values(op, ARGS.get("parameters") or {})
@@ -423,10 +507,11 @@ TOOLS = [
          "objects": _NAMES, "visible": {"type": "boolean"}, "renderable": {"type": "boolean"}, "selectable": {"type": "boolean"}, "ghosting": {"type": "boolean"}, "current": {"type": "boolean"}}, ["action"])),
     ("xsi_deform", "Deformers and the operator stack. action: apply (object, type bend|twist|taper|push|smooth|randomize|bulge|shear|fold|qstretch, or with a deformer object: shrinkwrap (target surface; every point goes to the closest surface unless parameters.proj says otherwise: 0 along normals), curve, surface, cage; "
      "lattice (made around the object unless deformer is given), wave (made unless given), cluster_center (points or cluster; a handle null is made unless deformer is given). parameters {name: value} sets the operator; "
-     "points or cluster limits it to part of the mesh), list (object: its stack with parameters), set (operator, parameters), mute / unmute / delete (operator), "
+     "points or cluster limits it to part of the mesh), type volume (a sphere of influence is made unless deformer is an existing volume_deform; center [x,y,z] and radius place it without moving anything, then move / rotate / scale that volume to deform), type spine (deformer = a curve; the mesh follows what is animated on the curve - editing the curve points directly only changes its rest shape, so pass controls true to get one null per curve point to move), region modeling|shape|animation|secondary_shape picks the construction region (default modeling). reorder (object, operator, then before or after = another operator, in evaluation order (after = higher in the stack), or region = move to the top of that region), list (object: its stack with parameters), set (operator, parameters), mute / unmute / delete (operator), "
      "points / move_points (object = a lattice, cage or curve: points [indices], offsets or positions [[x,y,z],...]), freeze (object; modeling_only keeps animation operators).",
-     _o({"action": {"type": "string", "enum": ["apply", "list", "set", "mute", "unmute", "delete", "points", "move_points", "freeze"]}, "object": _ANY, "type": _ANY, "deformer": _ANY, "operator": _ANY,
-         "parameters": {"type": "object"}, "points": _INTS, "cluster": _ANY, "offsets": _VECS, "positions": _VECS, "limit": {"type": "integer"}, "modeling_only": {"type": "boolean"}}, ["action"])),
+     _o({"action": {"type": "string", "enum": ["apply", "reorder", "list", "set", "mute", "unmute", "delete", "points", "move_points", "freeze"]}, "object": _ANY, "type": _ANY, "deformer": _ANY, "operator": _ANY,
+         "parameters": {"type": "object"}, "points": _INTS, "cluster": _ANY, "offsets": _VECS, "positions": _VECS, "limit": {"type": "integer"}, "modeling_only": {"type": "boolean"},
+         "before": _ANY, "after": _ANY, "region": _ANY, "center": {"type": "array", "items": {"type": "number"}}, "radius": {"type": "number"}, "controls": {"type": "boolean"}}, ["action"])),
     ("xsi_expression", "Expressions on parameters. action: set (default; target or targets = parameter full names like cube.kine.local.posx, expression e.g. 'sphere.kine.local.posy * 2' or 'sin(fc * 10)'; replace true if the parameter is already animated), "
      "get (target), list (object: all its expressions), remove (target).",
      _o({"action": {"type": "string", "enum": ["set", "get", "list", "remove"]}, "target": _ANY, "targets": _NAMES, "expression": _ANY, "object": _ANY, "replace": {"type": "boolean"}})),

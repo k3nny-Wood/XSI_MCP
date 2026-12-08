@@ -53,7 +53,7 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_model` | models: create, move objects in and out, dissolve, export, import or reference, instances, offload / reload / update referenced models |
 | `xsi_pass` | render passes: create, camera / size / frames, partitions, per-pass visibility, material and parameter overrides, framebuffers, render options, render a frame range |
 | `xsi_layer` | scene layers: create, move objects, visible / renderable / selectable / ghosting, current layer, rename, delete |
-| `xsi_deform` | bend, twist, taper, push, smooth, randomize, bulge, shear, fold, quick stretch, shrinkwrap, curve, surface, wave, cage, lattice, cluster centre; operator settings, mute, delete, freeze; move lattice / cage / curve points |
+| `xsi_deform` | bend, twist, taper, push, smooth, randomize, bulge, shear, fold, quick stretch, shrinkwrap, curve, surface, wave, cage, lattice, cluster centre, volume, spine; construction regions and reordering the operator stack; operator settings, mute, delete, freeze; move lattice / cage / curve points |
 | `xsi_expression` | set, read, list and remove expressions (a rejected expression is reported as an error) |
 | `xsi_custom_params` | custom parameter sets (control sliders) and proxy parameters |
 | `xsi_gator` | GATOR: transfer UVs, vertex colours, weight maps, clusters, materials and envelope weights between meshes, live or frozen |

@@ -361,6 +361,59 @@ for kind, deformer in (("curve", "mcpcrv"), ("wave", None), ("cage", "mcpf")):
     tool("xsi_deform", action="freeze", object="mcpd")
 r, t = tool("xsi_deform", action="list", object="mcpd")
 check(not r["isError"] and "bendop" not in t and "crvdeform" not in t, "xsi_deform freezes the stack", t)
+def pts(name):
+    return json.loads(tool("xsi_deform", action="points", object=name)[1])["positions"]
+
+
+def shifted(a, b):
+    return [i for i, (x, y) in enumerate(zip(a, b)) if max(abs(p - q) for p, q in zip(x, y)) > 1e-3]
+
+
+tool("xsi_create", type="Sphere", name="mcpv")
+rest = pts("mcpv")
+top = max(p[1] for p in rest)
+r, t = tool("xsi_deform", action="apply", object="mcpv", type="volume", center=[0, top, 0], radius=top)
+vol = json.loads(t).get("created", "") if not r["isError"] else ""
+check(vol and not shifted(rest, pts("mcpv")), "xsi_deform places a volume without moving the mesh", t)
+tool("xsi_transform", target=vol, position=[0, 2, 0], relative=True)
+hit = shifted(rest, pts("mcpv"))
+check(hit and all(rest[i][1] > 0 for i in hit), "xsi_deform moving the volume deforms only the points in reach", str(hit))
+tool("xsi_create", type="Cube", name="mcpv2")
+tool("xsi_transform", target="mcpv2", position=[0, top + 2, 0], scale=[0.5, 0.5, 0.5])
+rest2 = pts("mcpv2")
+r, t = tool("xsi_deform", action="apply", object="mcpv2", type="volume", deformer=vol)
+tool("xsi_transform", target=vol, position=[1, 0, 0], relative=True)
+check(not r["isError"] and shifted(rest2, pts("mcpv2")), "xsi_deform adds a second object to a volume", t)
+tool("xsi_create", type="Cylinder", name="mcptube")
+tool("xsi_run", code="Application.ActiveSceneRoot.AddNurbsCurve([0,-2,0,1, 0,-.7,0,1, 0,.7,0,1, 0,2,0,1], None, False, 3, 1, 1, 'mcpspine')")
+rest = pts("mcptube")
+r, t = tool("xsi_deform", action="apply", object="mcptube", type="spine", deformer="mcpspine", controls=True)
+ctl = json.loads(t).get("controls", []) if not r["isError"] else []
+check(len(ctl) == 4 and not shifted(rest, pts("mcptube")), "xsi_deform applies a spine with controls", t)
+tool("xsi_transform", target=ctl[-1] if ctl else "", position=[3, 0, 0], relative=True)
+hit = shifted(rest, pts("mcptube"))
+check(hit and any(rest[i][1] > 0 for i in hit), "xsi_deform the mesh follows a spine control", str(len(hit)))
+tool("xsi_create", type="Cube", name="mcpo")
+for kind, params in (("twist", {"angle": 60}), ("push", {"ampl": 2})):
+    tool("xsi_deform", action="apply", object="mcpo", type=kind, parameters=params)
+
+
+def order():
+    return [(o["type"], o.get("region")) for o in json.loads(tool("xsi_deform", action="list", object="mcpo")[1])["stack"]]
+
+
+rest = pts("mcpo")
+check([k for k, _ in order()] == ["pushop", "twistop", "geom"], "xsi_deform lists the stack top first", str(order()))
+r, t = tool("xsi_deform", action="reorder", object="mcpo", operator="pushop", before="twistop")
+check(not r["isError"] and [k for k, _ in order()] == ["twistop", "pushop", "geom"] and shifted(rest, pts("mcpo")), "xsi_deform reorders operators", t)
+r, t = tool("xsi_deform", action="reorder", object="mcpo", operator="pushop", after="twistop")
+check(not r["isError"] and [k for k, _ in order()] == ["pushop", "twistop", "geom"] and not shifted(rest, pts("mcpo")), "xsi_deform reorders them back", t)
+r, t = tool("xsi_deform", action="reorder", object="mcpo", operator="pushop", region="animation")
+check(not r["isError"] and order()[0] == ("pushop", "animation") and order()[1] == ("twistop", "modeling"), "xsi_deform moves an operator to another region", t)
+r, t = tool("xsi_deform", action="reorder", object="mcpo", operator="pushop", before="geom")
+check(r["isError"] and "bottom" in t, "xsi_deform keeps the geometry at the bottom", t)
+r, t = tool("xsi_deform", action="apply", object="mcpo", type="bend", region="shape")
+check(not r["isError"] and ("bendop", "shape") in order(), "xsi_deform applies in a chosen region", t)
 # expressions
 tool("xsi_set", target="mcpe.kine.local.posy", value=3)
 r, t = tool("xsi_expression", target="mcpf.kine.local.posx", expression="mcpe.kine.local.posy * 2")
