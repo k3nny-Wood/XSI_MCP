@@ -61,6 +61,9 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_custom_params` | custom parameter sets (control sliders) and proxy parameters |
 | `xsi_gator` | GATOR: transfer UVs, vertex colours, weight maps, clusters, materials and envelope weights between meshes, live or frozen |
 | `xsi_mixer` | animation mixer: store actions, add / move / retime / cycle / copy clips, weights, transitions, tracks |
+| `xsi_rigid` | rigid bodies: active and passive bodies, mass, friction, bounce, start velocity, forces (gravity, wind, fan, drag, turbulence, vortex, attractor, eddy), simulate, bake to keyframes |
+| `xsi_cloth` | Syflex cloth: create, collide with meshes or a floor, self-collision, nail or pin points, forces, settings, simulate |
+| `xsi_hair` | Softimage Hair: add, count / length / thickness / stiffness / colour, comb, dynamics, simulate, delete (no brush styling) |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).

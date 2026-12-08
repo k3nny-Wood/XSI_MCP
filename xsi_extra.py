@@ -8,6 +8,7 @@ import xsi_icefx
 import xsi_mix
 import xsi_rig
 import xsi_scene
+import xsi_sim
 import xsi_stack
 
 COMMON = r'''
@@ -1061,6 +1062,8 @@ SNIPPETS.update(xsi_mix.SNIPPETS)
 TOOLS += xsi_mix.TOOLS
 SNIPPETS.update(xsi_icefx.SNIPPETS)
 TOOLS += xsi_icefx.TOOLS
+SNIPPETS.update(xsi_sim.SNIPPETS)
+TOOLS += xsi_sim.TOOLS
 
 
 def build(name, args):

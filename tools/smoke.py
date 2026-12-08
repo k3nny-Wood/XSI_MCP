@@ -611,6 +611,85 @@ check(not r["isError"] and not r2["isError"] and shifted(flat, bent) and not shi
 r, t = tool("xsi_cache", action="write", object="mcpwarp", start=1, end=8, path=cachedir, overwrite=False)
 check(r["isError"] and "already" in t, "xsi_cache does not overwrite when told not to", t)
 tool("xsi_scene_file", op="new")
+# simulation: rigid bodies, cloth, hair
+def js(name, **args):
+    r, t = tool(name, **args)
+    try:
+        return json.loads(t) if not r["isError"] else {}, t
+    except ValueError:
+        return {}, t
+
+
+tool("xsi_create", type="Cube", name="mcpdrop")
+tool("xsi_transform", target="mcpdrop", position=[0, 12, 0])
+tool("xsi_create", type="Grid", name="mcpfloor")
+tool("xsi_transform", target="mcpfloor", scale=[4, 1, 4])
+d1, t = js("xsi_rigid", action="add", object="mcpdrop", mass=2, elasticity=0.2)
+d2, t2 = js("xsi_rigid", action="add", object="mcpfloor", type="passive")
+check(d1.get("gravity_added") and d1["bodies"][0]["mass"] == 2 and d2["bodies"][0]["type"] == "passive", "xsi_rigid makes active and passive bodies", t + t2)
+d1, t = js("xsi_rigid", action="simulate", start=1, end=60)
+y = d1.get("bodies", [{}])[0].get("position", [0, 99, 0])[1]
+check(3.0 < y < 5.0, "xsi_rigid the box falls and lands on the floor", t)
+d1, t = js("xsi_rigid", action="force", type="wind", rotation=[0, 0, -90])
+check("wind" in d1.get("force", ""), "xsi_rigid adds a force", t)
+tool("xsi_run", code="Application.DeleteObj(%r)" % str(d1.get("force", "wind")))
+d1, t = js("xsi_rigid", action="bake", start=1, end=30)
+tool("xsi_set", target="PlayControl.Current", value=1)
+# a held Parameter keeps the value of the frame it was fetched at: fetch it again on each frame
+code = chr(10).join([
+    "out = []",
+    "for f in (1, 30, 1):",
+    "    Application.SetValue('PlayControl.Current', f)",
+    "    out.append(Application.Dictionary.GetObject('mcpdrop').Kinematics.Local.Parameters('posy').Value)",
+    "Application.LogMessage('BAKE %.2f %.2f %.2f' % tuple(out))"])
+words = tool("xsi_run", code=code)[1].split("BAKE ")[-1].split()
+check(d1.get("baked") == ["mcpdrop"] and abs(float(words[0]) - 12) < 0.1 and float(words[1]) < 6 and abs(float(words[2]) - 12) < 0.1, "xsi_rigid bakes the motion to keys", t + str(words))
+d1, t = js("xsi_rigid", action="list")
+check([b["object"] for b in d1.get("bodies", [])] == ["mcpfloor"], "xsi_rigid baked bodies stop being rigid bodies", t)
+tool("xsi_scene_file", op="new")
+
+tool("xsi_create", type="Grid", name="mcpcloth")
+tool("xsi_run", code="Application.SetValue('mcpcloth.polymsh.geom.subdivu', 12); Application.SetValue('mcpcloth.polymsh.geom.subdivv', 12)")
+tool("xsi_transform", target="mcpcloth", position=[0, 6, 0])
+tool("xsi_create", type="Sphere", name="mcpball")
+d1, t = js("xsi_cloth", action="create", object="mcpcloth", colliders=["mcpball"])
+check(d1.get("collisions") and any(p["type"] == "syGravity" for p in d1.get("parts", [])), "xsi_cloth makes a cloth with gravity and a collider", t)
+d1, t = js("xsi_cloth", action="simulate", object="mcpcloth", start=1, end=45)
+last = d1.get("samples", [{}])[-1]
+check(3.4 < last.get("highest", 0) < 4.4 and last.get("lowest", 9) < last.get("highest", 0), "xsi_cloth drapes over the sphere without passing through", t)
+tool("xsi_set", target="PlayControl.Current", value=1)
+d1, t = js("xsi_cloth", action="nail", object="mcpcloth", points=[0, 12])
+d2, t2 = js("xsi_cloth", action="simulate", object="mcpcloth", start=1, end=30)
+check(d1.get("handle") and abs(d2["samples"][-1]["highest"] - 6) < 0.3, "xsi_cloth nails hold their points", t + t2)
+tool("xsi_set", target="PlayControl.Current", value=1)
+d1, t = js("xsi_cloth", action="force", object="mcpcloth", type="wind")
+d2, t2 = js("xsi_cloth", action="set", object="mcpcloth", parameters={"BendStiffness": 0.002})
+check(d1.get("force") and abs(d2.get("parameters", {}).get("BendStiffness", 0) - 0.002) < 1e-6, "xsi_cloth adds wind and changes properties", t + t2)
+d1, t = js("xsi_cloth", action="floor", object="mcpcloth", height=-1)
+check(d1.get("handle"), "xsi_cloth adds a floor", t)
+d1, t = js("xsi_cloth", action="remove", object="mcpcloth")
+d2, t2 = js("xsi_cloth", action="list")
+check(d1.get("removed") == "mcpcloth" and d2.get("cloths") == [], "xsi_cloth removes a cloth and its helpers", t + t2)
+tool("xsi_scene_file", op="new")
+
+tool("xsi_create", type="Sphere", name="mcphead")
+d1, t = js("xsi_hair", action="add", object="mcphead", count=2000, length=2, color=[0.4, 0.2, 0.05])
+check(d1.get("hairs") == 2000 and abs(d1.get("length", 0) - 2) < 0.05, "xsi_hair adds hair of a given length", t)
+d2, t2 = js("xsi_hair", action="set", object="mcphead", length=1, thickness=2)
+check(abs(d2.get("length", 0) - 1) < 0.05 and d2.get("thickness") == 2, "xsi_hair changes length and thickness", t2)
+before = d2.get("guide_mean_y", 0)
+d1, t = js("xsi_hair", action="comb", object="mcphead", direction=[0, -4, 0])
+check(d1.get("guide_mean_y", 0) < before - 0.1, "xsi_hair combs", t)
+tool("xsi_scene_file", op="new")
+tool("xsi_create", type="Sphere", name="mcphead")
+d1, t = js("xsi_hair", action="add", object="mcphead", length=2)
+d2, t2 = js("xsi_hair", action="dynamics", object="mcphead", stiffness=0.05)
+d3, t3 = js("xsi_hair", action="simulate", object="mcphead", start=1, end=30)
+check(d2.get("force") and d3.get("guide_mean_y", 0) < d1.get("guide_mean_y", 0) - 0.05, "xsi_hair dynamics: gravity pulls the hair down", t2 + t3)
+d1, t = js("xsi_hair", action="delete", object="mcphead")
+d2, t2 = js("xsi_hair", action="list")
+check(d1.get("deleted") and d2.get("hairs") == [], "xsi_hair deletes", t + t2)
+tool("xsi_scene_file", op="new")
 server.stdin.close()
 print("xsi mcp smoke: %s" % ("OK" if not failures else "%d FAILED" % failures))
 sys.exit(1 if failures else 0)
