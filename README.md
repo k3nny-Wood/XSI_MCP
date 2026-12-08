@@ -56,6 +56,8 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_deform` | bend, twist, taper, push, smooth, randomize, bulge, shear, fold, quick stretch, shrinkwrap, curve, surface, wave, cage, lattice, cluster centre; operator settings, mute, delete, freeze; move lattice / cage / curve points |
 | `xsi_expression` | set, read, list and remove expressions (a rejected expression is reported as an error) |
 | `xsi_custom_params` | custom parameter sets (control sliders) and proxy parameters |
+| `xsi_gator` | GATOR: transfer UVs, vertex colours, weight maps, clusters, materials and envelope weights between meshes, live or frozen |
+| `xsi_mixer` | animation mixer: store actions, add / move / retime / cycle / copy clips, weights, transitions, tracks |
 | `xsi_screenshot` | PNG of Softimage's own window (never the desktop) |
 
 Anything else is a script: `xsi_run` reaches the whole Softimage object model and every command (`Application.ExecuteCommand("Name", [args])`).

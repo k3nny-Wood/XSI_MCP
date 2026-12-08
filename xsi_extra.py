@@ -4,6 +4,7 @@
 import json
 
 import xsi_anim
+import xsi_mix
 import xsi_rig
 import xsi_scene
 import xsi_stack
@@ -1055,6 +1056,8 @@ SNIPPETS.update(xsi_scene.SNIPPETS)
 TOOLS += xsi_scene.TOOLS
 SNIPPETS.update(xsi_stack.SNIPPETS)
 TOOLS += xsi_stack.TOOLS
+SNIPPETS.update(xsi_mix.SNIPPETS)
+TOOLS += xsi_mix.TOOLS
 
 
 def build(name, args):
