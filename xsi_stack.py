@@ -89,7 +89,7 @@ def listing(o, full):
     out, region = [], None
     for op in o.ActivePrimitive.ConstructionHistory:
         if "marker" in op.Type:
-            region = [k for k, v in REGIONS.items() if v == op.Type][0]
+            region = ([k for k, v in REGIONS.items() if v == op.Type] or [str(op.Type).replace("marker", "")])[0]
             continue
         d = describe(op, full and op.Type != "geom")
         if op.Type != "geom":

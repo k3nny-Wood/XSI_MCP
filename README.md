@@ -44,6 +44,9 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_find` / `xsi_command_info` / `xsi_project` | find objects by pattern and type, look up commands and their arguments, scene overview |
 | `xsi_shader` | Render Tree: list shader presets, add shaders to a material and plug them into parameters (also the material's own diffuse etc.), connect / disconnect, set values, load image files as clips, dump the whole tree as nested shaders |
 | `xsi_ice` | ICE: compounds (list, apply, add, bind, params, mute, remove), particles (an emitting point cloud, wired up) with simulate / sim_state, hand-built trees (tree, node, get_data, set_data, connect, disconnect, ports, delete_node, clean, graph, comment), compounds (create, explode, properties, expose ports, export, add), custom attributes (add / remove / rename / list), read attribute data, transfer / promote trees |
+| `xsi_strands` | ICE strands (grass, fur, wires) on a mesh: count, length, segments, root and tip width, direction or surface normal, bend; optional real mesh tubes for rendering |
+| `xsi_ice_layout` | tidy the node layout of ICE trees (Softimage's own rearrange) |
+| `xsi_cache` | .icecache files for simulations and deforming meshes: write, play back, remove, list; a simulation is never deleted (a `<name>_cache` cloud stands in) |
 | `xsi_envelope` | envelopes and weights: apply, add / remove deformers, read, set (replace / add / scale on chosen points, kept at 100%), smooth, normalize, prune, limit influences, mirror, copy from another mesh, reference pose |
 | `xsi_genmodel` | drive the XsiGenModel add-on: picture, views, mesh, status, cancel, import |
 | `xsi_uv` | UVs: projections, unwrap at seams or by angle (its own flattening, up to 20,000 polygons), Softimage's Unfold with seams, pack, move / scale / rotate / fit / flip, set, copy from another mesh, point textures at a set, a picture of the layout |

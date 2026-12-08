@@ -535,6 +535,82 @@ r, t = tool("xsi_mixer", action="store", model="McpRig", name="mcphop", objects=
 check(not r["isError"] and "McpRig.Mixer" in t, "xsi_mixer works on a model's own mixer", t)
 r, t = tool("xsi_scene_file", op="new")
 check(not r["isError"], "new scene", t)
+def cache_counts():
+    return json.loads(tool("xsi_ice", action="simulate", target="mcpsim", start=1, end=8)[1])["points_per_frame"]
+
+
+# ICE effects: strands, layout, caches
+cachedir = os.path.join(tempfile.mkdtemp(prefix="mcpcache"), "c")
+tool("xsi_create", type="Grid", name="mcplawn")
+tool("xsi_transform", target="mcplawn", position=[0, 2, 0])
+r, t = tool("xsi_strands", target="mcplawn", name="mcpgrass", count=40, length=2, segments=4)
+info = json.loads(t) if not r["isError"] else {}
+check(info.get("cloud") == "mcpgrass" and info.get("count") == 40, "xsi_strands makes a strand cloud", t)
+
+
+def tips():
+    code = "a = Application.Dictionary.GetObject('mcpgrass').ActivePrimitive.ICEAttributes.GetItem('StrandPosition').DataArray2D\n" \
+           "p = Application.Dictionary.GetObject('mcpgrass').ActivePrimitive.Geometry.Points.PositionArray\n" \
+           "Application.LogMessage('TIP %d %d %.3f %.3f %.3f' % (len(a), len(a[0]), p[1][0], a[0][-1].Y, a[0][-1].X - p[0][0]))"
+    words = tool("xsi_run", code=code)[1].split("TIP ")[1].split()
+    return int(words[0]), int(words[1]), float(words[2]), float(words[3]), float(words[4])
+
+
+n, segs, base, top, side = tips()
+check(n == 40 and segs == 4 and abs(base - 2) < 0.01 and abs(top - 4) < 0.01 and abs(side) < 0.01, "xsi_strands grows them along the surface normal", str((n, segs, base, top, side)))
+tool("xsi_set", target=info.get("length_parameter", ""), value=3)
+check(abs(tips()[3] - 5) < 0.01, "xsi_strands length can be changed afterwards", str(tips()))
+r, t = tool("xsi_strands", target="mcplawn", name="mcpwire", count=5, direction=[1, 0, 0], bend=[0, -1, 0], length=2)
+code = "a = Application.Dictionary.GetObject('mcpwire').ActivePrimitive.ICEAttributes.GetItem('StrandPosition').DataArray2D\n" \
+       "p = Application.Dictionary.GetObject('mcpwire').ActivePrimitive.Geometry.Points.PositionArray\n" \
+       "Application.LogMessage('TIP %.2f %.2f' % (a[0][-1].X - p[0][0], a[0][-1].Y - p[1][0]))"
+check(not r["isError"] and "TIP 2.00 -1.00" in tool("xsi_run", code=code)[1], "xsi_strands follows a direction and bends", t)
+r, t = tool("xsi_strands", target="mcplawn", name="mcptubes", count=6, segments=4, length=2, mesh=True, sides=5)
+info = json.loads(t) if not r["isError"] else {}
+check(info.get("mesh") == "mcptubes_mesh" and info.get("mesh_points", 0) >= 6 * 4 * 5, "xsi_strands builds mesh tubes for rendering", t)
+r, t = tool("xsi_ice_layout", target="mcpgrass")
+check(not r["isError"] and "mcpgrass." in t, "xsi_ice_layout arranges a tree", t)
+r, t = tool("xsi_ice_layout", target="mcplawn")
+check(r["isError"] and "no ICE tree" in t, "xsi_ice_layout says when there is no tree", t)
+tool("xsi_create", type="Grid", name="mcpsource")
+r, t = tool("xsi_ice", action="particles", target="mcpsource")
+tool("xsi_run", code="Application.Dictionary.GetObject('%s').Name = 'mcpsim'" % (json.loads(t)["cloud"] if not r["isError"] else ""))
+live = cache_counts()
+replay = cache_counts()   # Softimage's second playback of a simulation differs from the first, cache or no cache
+r, t = tool("xsi_cache", action="write", object="mcpsim", start=1, end=8, path=cachedir, apply=True)
+r2, t2 = tool("xsi_ice", action="simulate", target="mcpsim_cache", start=1, end=8)
+check(not r["isError"] and '"frames": 8' in t and live[-1] > 0 and json.loads(t2)["points_per_frame"] == live,
+      "xsi_cache writes a simulation and plays it back on a stand-in cloud", t + t2 + str(live))
+r, t = tool("xsi_deform", action="list", object="mcpsim")
+check(not r["isError"] and "Emit_from_Surface" in t, "xsi_cache keeps the simulation (and xsi_deform lists a simulated stack)", t)
+r, t = tool("xsi_cache", action="list")
+check(not r["isError"] and "mcpsim_[1..8].icecache" in t, "xsi_cache lists what is cached", t)
+r, t = tool("xsi_cache", action="read", object="mcpcopy", name="mcpsim", path=cachedir)
+r2, t2 = tool("xsi_ice", action="simulate", target="mcpcopy", start=1, end=8)
+check(not r["isError"] and json.loads(t2)["points_per_frame"] == live, "xsi_cache plays a cache on a new point cloud", t + t2)
+r, t = tool("xsi_cache", action="remove", object="mcpsim")
+r2, t2 = tool("xsi_find", pattern="mcpsim*")
+check(not r["isError"] and "mcpsim_cache" not in t2 and cache_counts() == replay, "xsi_cache removed: the stand-in goes and the simulation runs live", t + t2)
+tool("xsi_create", type="Cube", name="mcpwarp")
+tool("xsi_deform", action="apply", object="mcpwarp", type="twist")
+for f, v in ((1, 0), (8, 90)):
+    tool("xsi_animate", action="key", target="mcpwarp.polymsh.twistop.angle", frame=f, value=v)
+
+
+def warped():
+    tool("xsi_set", target="PlayControl.Current", value=8)
+    return pts("mcpwarp")
+
+
+bent = warped()
+r, t = tool("xsi_cache", action="write", object="mcpwarp", start=1, end=8, path=cachedir)
+tool("xsi_deform", action="delete", object="mcpwarp", operator="twistop")
+flat = warped()
+r2, t2 = tool("xsi_cache", action="read", object="mcpwarp", path=cachedir)
+check(not r["isError"] and not r2["isError"] and shifted(flat, bent) and not shifted(bent, warped()), "xsi_cache bakes a deforming mesh", t + t2)
+r, t = tool("xsi_cache", action="write", object="mcpwarp", start=1, end=8, path=cachedir, overwrite=False)
+check(r["isError"] and "already" in t, "xsi_cache does not overwrite when told not to", t)
+tool("xsi_scene_file", op="new")
 server.stdin.close()
 print("xsi mcp smoke: %s" % ("OK" if not failures else "%d FAILED" % failures))
 sys.exit(1 if failures else 0)
