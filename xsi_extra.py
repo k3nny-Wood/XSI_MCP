@@ -6,6 +6,7 @@ import json
 import xsi_anim
 import xsi_rig
 import xsi_scene
+import xsi_stack
 
 COMMON = r'''
 import win32com.client
@@ -1052,6 +1053,8 @@ SNIPPETS.update(xsi_anim.SNIPPETS)
 TOOLS += xsi_anim.TOOLS
 SNIPPETS.update(xsi_scene.SNIPPETS)
 TOOLS += xsi_scene.TOOLS
+SNIPPETS.update(xsi_stack.SNIPPETS)
+TOOLS += xsi_stack.TOOLS
 
 
 def build(name, args):
