@@ -690,6 +690,17 @@ d1, t = js("xsi_hair", action="delete", object="mcphead")
 d2, t2 = js("xsi_hair", action="list")
 check(d1.get("deleted") and d2.get("hairs") == [], "xsi_hair deletes", t + t2)
 tool("xsi_scene_file", op="new")
+tool("xsi_create", type="Sphere", name="mcpbuild")
+d1, t = js("xsi_ice", action="build", target="mcpbuild", name="mcpbuildcloud",
+           nodes={"gp": {"preset": "GetDataNode", "reference": "self.PointPosition"}, "add": "AddNode", "shp": {"preset": "ShapeNode", "values": {"value": 4}}},
+           connect=[["add.value1", "gp"], ["add.value2", [0, 2, 0]]],
+           set=[{"attribute": "self.PointPosition", "value": "add"}, {"attribute": "self.Shape", "value": "shp.result"}, {"attribute": "self.Size", "value": 0.5}])
+check(d1.get("tree", "").startswith("mcpbuildcloud") and "add" in d1.get("nodes", {}), "xsi_ice build makes a cloud with constants and writers in one call", t)
+d2, t2 = js("xsi_ice", action="inspect", target="mcpbuildcloud", frames=[2, 5], attributes=["PointPosition", "Size"], limit=2)
+fr = d2.get("frames", [])
+check(len(fr) == 2 and fr[0]["points"] > 0 and fr[1]["attributes"]["Size"].get("max") == 0.5 and fr[1]["attributes"]["PointPosition"]["maxy"] > fr[0]["attributes"]["PointPosition"]["maxy"],
+      "xsi_ice inspect steps in order and reads fresh values", t2)
+tool("xsi_scene_file", op="new")
 server.stdin.close()
 print("xsi mcp smoke: %s" % ("OK" if not failures else "%d FAILED" % failures))
 sys.exit(1 if failures else 0)

@@ -36,14 +36,14 @@ Python 3 (standard library only) is needed for `mcp_server.py`; the plugin runs 
 | `xsi_undo` | undo / redo steps; every `xsi_run` script and modeling tool is one undo step |
 | `xsi_material` | create (Phong, Lambert, ...), set colour / specular / shininess / reflectivity / transparency, image texture as diffuse, assign to objects |
 | `xsi_light` / `xsi_camera` / `xsi_view` | point / spot / infinite lights (colour, intensity, cone, aim at an object); cameras (fov, aim); frame, display mode, view camera |
-| `xsi_render` | render the current frame of the Default pass to PNG and return the image |
+| `xsi_render` | render a frame (or a range start..end, in order, which ICE simulations need) of a pass to PNG and return the image |
 | `xsi_curve` | NURBS curves from points or primitives, revolve (around world Y), extrude, loft |
 | `xsi_components` | select polygons / edges / points, make or list clusters |
 | `xsi_animate` | key / remove / list keys on parameters, current frame, frame range |
 | `xsi_constrain` / `xsi_group` / `xsi_chain` / `xsi_symmetry` | constraints, groups, bone chains, mirrored copies |
 | `xsi_find` / `xsi_command_info` / `xsi_project` | find objects by pattern and type, look up commands and their arguments, scene overview |
 | `xsi_shader` | Render Tree: list shader presets, add shaders to a material and plug them into parameters (also the material's own diffuse etc.), connect / disconnect, set values, load image files as clips, dump the whole tree as nested shaders |
-| `xsi_ice` | ICE: compounds (list, apply, add, bind, params, mute, remove), particles (an emitting point cloud, wired up) with simulate / sim_state, hand-built trees (tree, node, get_data, set_data, connect, disconnect, ports, delete_node, clean, graph, comment), compounds (create, explode, properties, expose ports, export, add), custom attributes (add / remove / rename / list), read attribute data, transfer / promote trees |
+| `xsi_ice` | ICE: compounds (list, apply, add, bind, params, mute, remove), particles (an emitting point cloud, wired up) with simulate / sim_state, hand-built trees (tree, node, get_data, set_data, connect, disconnect, ports, delete_node, clean, graph, comment), compounds (create, explode, properties, expose ports, export, add), custom attributes (add / remove / rename / list), read attribute data, transfer / promote trees, build (a whole graph from one description: nodes, connections, constants, attribute writers), inspect (step a simulation in order and report real values per frame) |
 | `xsi_strands` | ICE strands (grass, fur, wires) on a mesh: count, length, segments, root and tip width, direction or surface normal, bend; optional real mesh tubes for rendering |
 | `xsi_ice_layout` | tidy the node layout of ICE trees (Softimage's own rearrange) |
 | `xsi_cache` | .icecache files for simulations and deforming meshes: write, play back, remove, list; a simulation is never deleted (a `<name>_cache` cloud stands in) |

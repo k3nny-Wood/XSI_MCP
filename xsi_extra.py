@@ -202,7 +202,16 @@ try:
         put(pas, "Camera", ARGS["camera"])
     put(main, "Filename", path)
     put(main, "Format", ARGS.get("format", "png"))
-    Application.RenderPasses(pas.FullName, frame, frame, 1)
+    if ARGS.get("end") is not None:
+        # a range, rendered in order from `start` (default 1): ICE simulations only come out right when every frame is stepped from the first
+        first = int(round(float(ARGS.get("start", 1))))
+        last = int(round(float(ARGS["end"])))
+        if last < first:
+            raise Exception("end must not be before start")
+        Application.RenderPasses(pas.FullName, first, last, max(1, int(ARGS.get("step", 1))))
+        frame = last
+    else:
+        Application.RenderPasses(pas.FullName, frame, frame, 1)
 finally:
     for p, v in reversed(saved):
         try:
@@ -214,8 +223,15 @@ written = [os.path.join(folder, n) for n in os.listdir(folder) if n.lower().star
 written = [f for f in written if os.path.getmtime(f) >= started - 2]
 if not written:
     raise Exception("the render finished but wrote no file at " + path + ".* (see the script log)")
-written.sort(key=os.path.getmtime)
+def frame_of(f):
+    digits = [t for t in os.path.splitext(f)[0].split(".") if t.isdigit()]
+    return int(digits[-1]) if digits else -1
+written.sort(key=lambda f: (frame_of(f), os.path.getmtime(f)))
 result = {"file": written[-1], "frame": frame, "pass": pas.FullName}
+if ARGS.get("end") is not None:
+    result["files"] = written
+    result["note"] = "the image returned is the last frame; the frames before it are the files listed"
+
 '''
 
 CURVE = r'''
@@ -641,6 +657,155 @@ elif action == "read":   # the values of an ICE attribute (first `limit`)
         except Exception:
             vals.append(str(v))
     result = {"attribute": at.Name, "count": len(data), "values": vals}
+elif action == "build":   # a whole ICE graph in one call: nodes, connections, constants and attribute writers (see the tool description)
+    undo_begin("MCP ice build")
+    try:
+        made = {}
+        log = []
+        factory = os.path.join(Application.InstallationPath(K.siFactoryPath), "Data", "Compounds")
+        tree = ARGS.get("tree")
+        if not tree:   # no tree given: a new point cloud from an emitter compound on `target` (default Emit from Surface)
+            comp = ARGS.get("emitter") or "Emit from Surface"
+            had = [x.FullName for x in Application.ActiveSceneRoot.FindChildren("*", "pointcloud")]
+            tree = str(Application.GeneratePointCloudWithICETerminal(compound_path(comp), find(ARGS["target"]).FullName, 0))
+            emit = tree + "." + tree.split(".")[-1]
+            for p in Application.Dictionary.GetObject(emit).InputPorts:   # the command leaves the emitter object unconnected
+                if p.Name.lower().startswith(("emitter", "geometry")) and not p.IsConnected:
+                    gd = str(Application.AddICENode("GetDataNode", tree))
+                    Application.SetValue(gd + ".reference", find(ARGS["target"]).FullName)
+                    Application.ConnectICENodes(emit + "." + p.Name, gd + ".value")
+                    break
+            cloud = [x for x in Application.ActiveSceneRoot.FindChildren("*", "pointcloud") if x.FullName not in had][0]
+            if ARGS.get("name"):
+                old = cloud.Name
+                cloud.Name = ARGS["name"]
+                tree = cloud.Name + tree[len(old):]
+        tr = Application.Dictionary.GetObject(tree)
+        emit = tree + "." + tree.split(".")[-1]
+        if Application.Dictionary.GetObject(emit, False) is not None:
+            made["emit"] = emit
+        def port_of(node, name, want):
+            o = Application.Dictionary.GetObject(node)
+            ports = o.OutputPorts if want == "out" else o.InputPorts
+            for p in ports:
+                if p.Name.lower() == name.lower():
+                    return p.FullName
+            raise Exception("%s has no %s port '%s' (it has: %s)" % (node, want == "out" and "output" or "input", name, ", ".join(p.Name for p in ports)))
+        def constant(v):
+            if isinstance(v, bool):
+                n = str(Application.AddICENode("BooleanNode", tree)); Application.SetValue(n + ".value", v)
+            elif isinstance(v, int):
+                n = str(Application.AddICENode("IntegerNode", tree)); Application.SetValue(n + ".value", v)
+            elif isinstance(v, float):
+                n = str(Application.AddICENode("ScalarNode", tree)); Application.SetValue(n + ".value", v)
+            elif isinstance(v, (list, tuple)) and len(v) == 3:
+                n = str(Application.AddICENode("3DVectorNode", tree))
+                for ax, x in zip("xyz", v):
+                    Application.SetValue(n + ".value_" + ax, float(x))
+            elif isinstance(v, (list, tuple)) and len(v) == 4:
+                n = str(Application.AddICENode("ColorNode", tree))
+                for ch, x in zip(("red", "green", "blue", "alpha"), v):
+                    Application.SetValue(n + ".value_" + ch, float(x))
+            else:
+                raise Exception("cannot make a constant of " + repr(v))
+            return Application.Dictionary.GetObject(n).OutputPorts(0).FullName
+        def source(ref):   # "id", "id.port", a number, or [x,y,z]
+            if not isinstance(ref, basestring):
+                return constant(ref)
+            nid, _, port = ref.partition(".")
+            if nid not in made:
+                raise Exception("unknown node id '%s' (defined: %s)" % (nid, ", ".join(sorted(made))))
+            if port:
+                return port_of(made[nid], port, "out")
+            return Application.Dictionary.GetObject(made[nid]).OutputPorts(0).FullName
+        def free_port():
+            for p in tr.InputPorts:
+                if not p.IsConnected:
+                    return p.FullName
+            return str(Application.AddPortToICENode(tr.InputPorts(tr.InputPorts.Count - 1).FullName, 1))
+        for nid, spec in (ARGS.get("nodes") or {}).items():
+            if isinstance(spec, basestring):
+                spec = {"preset": spec}
+            preset = spec["preset"]
+            if preset.lower().startswith("compound:"):
+                n = str(Application.AddICECompoundNode(compound_path(preset[9:]), tree))
+            else:
+                n = str(Application.AddICENode(preset, tree))
+            made[nid] = n
+            if spec.get("reference"):
+                Application.SetValue(n + ".reference", spec["reference"])
+            log.append(nid + " = " + n)
+        for nid, spec in (ARGS.get("nodes") or {}).items():
+            if isinstance(spec, basestring):
+                continue
+            for port, v in (spec.get("values") or {}).items():
+                full = port_of(made[nid], port, "in")
+                try:
+                    Application.SetValue(full, v)
+                except Exception:   # a port without a type yet (Add, If, Build Array...) takes no value: feed it a constant node
+                    Application.ConnectICENodes(full, constant(v if not isinstance(v, int) or isinstance(v, bool) else float(v)))
+        for pair in ARGS.get("connect") or []:
+            dest, src = pair[0], pair[1]
+            did, _, dport = dest.partition(".")
+            if did not in made:
+                raise Exception("unknown node id '%s' in connect" % did)
+            Application.ConnectICENodes(port_of(made[did], dport, "in"), source(src))
+        for w in ARGS.get("set") or []:
+            sd = str(Application.AddICECompoundNode(os.path.join(factory, "Set Data.xsicompound"), tree))
+            Application.SetValue(sd + ".Reference", w["attribute"])
+            Application.ConnectICENodes(sd + ".Value", source(w["value"]))
+            Application.ConnectICENodes(free_port(), sd + ".Execute")
+            log.append("set " + w["attribute"])
+        for pair in ARGS.get("execute") or []:   # compound nodes with an Execute output (Align Particle to Vector...) go on the tree root
+            nid = pair if isinstance(pair, basestring) else pair[0]
+            Application.ConnectICENodes(free_port(), port_of(made[nid], "Execute", "out"))
+        for port, v in (ARGS.get("emitter_values") or {}).items():   # e.g. Rate, Select_Rate_Type, Enable (number, or an id to connect)
+            full = port_of(emit, port, "in")
+            if isinstance(v, basestring):
+                Application.ConnectICENodes(full, source(v))
+            else:
+                Application.SetValue(full, v)
+    finally:
+        undo_end()
+    result = {"tree": tree, "nodes": made, "log": log}
+elif action == "inspect":   # step a simulation from its first frame, in order, and report real values at the frames asked for
+    o = find(ARGS["target"])
+    frames = sorted(set(int(f) for f in (ARGS.get("frames") or [int(ARGS.get("end", 20))])))
+    first = int(ARGS.get("start", 1))
+    names = ARGS.get("attributes") or ["PointPosition"]
+    limit = int(ARGS.get("limit", 5))
+    out = []
+    Application.SetValue("PlayControl.Current", first)
+    for f in range(first, frames[-1] + 1):
+        Application.SetValue("PlayControl.Current", f)
+        if f not in frames:
+            continue
+        o = find(ARGS["target"])   # fresh object: a held geometry keeps the values of the frame it was fetched at
+        geo = o.ActivePrimitive.Geometry
+        rec = {"frame": f, "points": geo.Points.Count, "attributes": {}}
+        for nm in names:
+            try:
+                data = list(geo.GetICEAttributeFromName(nm).DataArray)
+            except Exception as e:
+                rec["attributes"][nm] = "unreadable: " + str(e)[:80]
+                continue
+            info = {"count": len(data)}
+            if data and hasattr(data[0], "X"):
+                for ax in "XYZ":
+                    col = [getattr(v, ax) for v in data]
+                    info["min" + ax.lower()], info["max" + ax.lower()] = round(min(col), 4), round(max(col), 4)
+                info["first"] = [[round(v.X, 4), round(v.Y, 4), round(v.Z, 4)] for v in data[:limit]]
+            elif data and isinstance(data[0], (int, long, float, bool)):
+                info["min"], info["max"] = round(min(data), 4), round(max(data), 4)
+                info["mean"] = round(sum(data) / float(len(data)), 4)
+                info["first"] = [round(v, 4) if isinstance(v, float) else v for v in data[:limit]]
+            elif data and hasattr(data[0], "Red"):
+                info["first"] = [[round(v.Red, 3), round(v.Green, 3), round(v.Blue, 3), round(v.Alpha, 3)] for v in data[:limit]]
+            else:
+                info["first"] = [str(v)[:40] for v in data[:limit]]
+            rec["attributes"][nm] = info
+        out.append(rec)
+    result = {"target": o.FullName, "stepped": [first, frames[-1]], "frames": out}
 elif action == "plexus":   # a plexus built with ICE: points in a sphere, drifting with turbulence, each joined by strand lines to its nearest neighbours
     NB = int(ARGS.get("neighbors", 4))
     count = int(ARGS.get("points", 60))
@@ -966,7 +1131,7 @@ else:
 
 SNIPPETS = {
     "xsi_undo": (UNDO, 60), "xsi_material": (MATERIAL, 120), "xsi_light": (LIGHT, 60), "xsi_camera": (CAMERA, 60), "xsi_view": (VIEW, 60),
-    "xsi_render": (RENDER, 600), "xsi_curve": (CURVE, 60), "xsi_components": (COMPONENTS, 60), "xsi_animate": (ANIMATE, 60),
+    "xsi_render": (RENDER, 1800), "xsi_curve": (CURVE, 60), "xsi_components": (COMPONENTS, 60), "xsi_animate": (ANIMATE, 60),
     "xsi_constrain": (CONSTRAIN, 60), "xsi_group": (GROUP, 60), "xsi_chain": (CHAIN, 60), "xsi_symmetry": (SYMMETRY, 60),
     "xsi_find": (FIND, 60), "xsi_command_info": (COMMAND_INFO, 60), "xsi_project": (PROJECT, 60), "xsi_ice": (ICE, 120), "xsi_shader": (SHADER, 120), "xsi_genmodel": (GENMODEL, 120),
 }
@@ -995,8 +1160,9 @@ TOOLS = [
     ("xsi_view", "Viewport control: frame_all, frame_selection, display (camera = view camera name e.g. Camera, mode = Wireframe|Shaded|Textured|Realtime...), camera (name: look through it).",
      _o({"action": {"type": "string", "enum": ["frame_all", "frame_selection", "display", "camera"]}, "mode": {"type": "string"}, "camera": {"type": "string"}, "name": {"type": "string"}})),
     ("xsi_render", "Render one frame of a pass and return the image. frame (default: current), width / height (one alone keeps the aspect), camera, pass (default Default_Pass), "
-     "path = output base name (the frame number and extension are added; default in %TEMP%), format png (default) or bmp. The pass settings are put back afterwards. Can take a while.",
-     _o({"path": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "camera": {"type": "string"}, "frame": {"type": "number"}, "pass": {"type": "string"}, "format": {"type": "string", "enum": ["png", "bmp"]}})),
+     "path = output base name (the frame number and extension are added; default in %TEMP%), format png (default) or bmp. The pass settings are put back afterwards. Can take a while. "
+     "Range: end (with start, default 1, and step) renders the frames IN ORDER and returns the last one plus the file list. Use it for ICE particles, strands and other simulations: a single frame of a simulation rendered out of sequence comes out empty or wrong.",
+     _o({"path": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"}, "camera": {"type": "string"}, "frame": {"type": "number"}, "start": {"type": "number"}, "end": {"type": "number"}, "step": {"type": "integer"}, "pass": {"type": "string"}, "format": {"type": "string", "enum": ["png", "bmp"]}})),
     ("xsi_curve", "NURBS curves and surfaces. create (points [[x,y,z],...] with degree/closed, or shape Circle|Square|Arc|Spiral...), revolve (curve; revolves around world Y at the origin, "
      "angle degrees, subdivisions), extrude (curve), loft (curves: 2+).",
      _o({"action": {"type": "string", "enum": ["create", "revolve", "extrude", "loft"]}, "name": {"type": "string"}, "points": {"type": "array"}, "degree": {"type": "integer"},
@@ -1027,10 +1193,10 @@ TOOLS = [
      "More: graph (tree: nodes, ports, what feeds each input), disconnect / add_port / remove_port (port), delete_node (node), clean (tree: drop unconnected nodes), mute (operator, on: a compound operator), comment (tree), "
      "compound_create (nodes[], name), compound_add (compound name or path, tree), explode (compound), compound_props (compound, name, category, tasks, author, description), compound_export (compound, directory, name, version), "
      "expose (parameter, compound, name), attribute (target, operation list|add|remove|rename|always_evaluated, name, type bool|integer|scalar|vector3|color|location|rotation|shape, context point|edge|polygon|singleton, array), "
-     "sim_state (target, frame, or clear), transfer (operator, to), promote (operator), simulate (target cloud, start, end: steps frames, returns the point count per frame), read (target, attribute, limit: attribute values), plexus (name, points, neighbors, radius, distance, amplitude, speed, node_size, line_width: a complete ICE plexus: drifting points joined by strands to their nearest neighbours).",
-     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect", "graph", "disconnect", "add_port", "remove_port", "delete_node", "clean", "mute", "comment", "compound_create", "compound_add", "explode", "compound_props", "compound_export", "expose", "attribute", "sim_state", "transfer", "promote", "simulate", "read", "plexus"]}, "target": {"type": "string"}, "compound": {"type": "string"},
+     "sim_state (target, frame, or clear), transfer (operator, to), promote (operator), simulate (target cloud, start, end: steps frames, returns the point count per frame), read (target, attribute, limit: attribute values), build (one call for a whole graph. nodes {id: preset | {preset, values {port: value}, reference}} where preset is e.g. ScalarNode, AddNode, SortArrayWithKeyNode, GetDataNode (reference = attribute) or 'compound:Align Particle to Vector'; connect [[\"id.input\", \"id.output\" | number | [x,y,z]], ...] (a number or vector becomes a constant node, an id alone uses its first output; polymorphic ports that refuse values get a constant node automatically); set [{attribute, value: \"id.port\" | number | [x,y,z]}] writes attributes and hooks them to the tree; execute [id...] hooks compound nodes that have an Execute output (Align Particle to Vector...); emitter_values {Rate, Enable...}; tree = an existing tree, or leave it out and give target + emitter (default Emit from Surface) + name to make a new point cloud with its emitter object already connected. Returns the full node names by id), Rendering particles in mental ray: Shape values are 1 segment (renders as dots or faint hairs), 4 sphere, 6 cylinder, 7 capsule; solid lines between points = one cylinder particle per link (Scale (width, length/2, width), Align Particle to Vector); render the frames in order with xsi_render start/end. inspect (target cloud, frames [..], attributes [..], start: steps the simulation IN ORDER from its first frame and returns, per requested frame, the point count and per attribute min/max/mean or bounds plus the first values: use it instead of read, which can show stale data after a jump), plexus (name, points, neighbors, radius, distance, amplitude, speed, node_size, line_width: a complete ICE plexus: drifting points joined by strands to their nearest neighbours).",
+     _o({"action": {"type": "string", "enum": ["list", "apply", "particles", "add", "bind", "params", "info", "remove", "tree", "node", "get_data", "set_data", "connect", "graph", "disconnect", "add_port", "remove_port", "delete_node", "clean", "mute", "comment", "compound_create", "compound_add", "explode", "compound_props", "compound_export", "expose", "attribute", "sim_state", "transfer", "promote", "simulate", "read", "plexus", "build", "inspect"]}, "target": {"type": "string"}, "compound": {"type": "string"},
          "query": {"type": "string"}, "operator": {"type": "string"}, "tree": {"type": "string"}, "preset": {"type": "string"}, "input_port": {"type": "string"}, "output_port": {"type": "string"},
-         "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": "array", "items": {"type": "string"}}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "points": {"type": "integer"}, "neighbors": {"type": "integer"}, "radius": {"type": "number"}, "distance": {"type": "number"}, "amplitude": {"type": "number"}, "speed": {"type": "number"}, "node_size": {"type": "number"}, "line_width": {"type": "number"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}})),
+         "input": {"type": "string"}, "port": {"type": "string"}, "node": {"type": "string"}, "nodes": {"type": ["array", "object"]}, "name": {"type": "string"}, "new_name": {"type": "string"}, "operation": {"type": "string"}, "type": {"type": "string"}, "context": {"type": "string"}, "array": {"type": "boolean"}, "all": {"type": "boolean"}, "frame": {"type": "number"}, "clear": {"type": "boolean"}, "to": {"type": "string"}, "parameter": {"type": "string"}, "directory": {"type": "string"}, "version": {"type": "string"}, "category": {"type": "string"}, "tasks": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "on": {"type": "boolean"}, "points": {"type": "integer"}, "neighbors": {"type": "integer"}, "radius": {"type": "number"}, "distance": {"type": "number"}, "amplitude": {"type": "number"}, "speed": {"type": "number"}, "node_size": {"type": "number"}, "line_width": {"type": "number"}, "start": {"type": "integer"}, "end": {"type": "integer"}, "location": {"type": "integer"}, "attribute": {"type": "string"}, "port": {"type": "string"}, "object": {"type": "string"}, "limit": {"type": "integer"}, "emitter": {"type": "string"}, "emitter_values": {"type": "object"}, "connect": {"type": "array"}, "set": {"type": "array"}, "execute": {"type": "array"}, "frames": {"type": "array", "items": {"type": "integer"}}, "attributes": {"type": "array", "items": {"type": "string"}}})),
     ("xsi_shader", "Render Tree / shader graph of a material. action: list (query, category e.g. Texture: shader presets you can add), add (material, shader = a name from list such as Image, Checkerboard, Mix_2colors (or Texture/Mixers/Mix_2colors) "
      "or a ProgID, name, values {param: number|[r,g,b]}, connect_to = a parameter path such as Mat.Phong.diffuse: plugs it in at once), inputs (shader: parameters, "
      "values, what feeds them), connect (shader = source, input = target parameter path, output = optional output name), disconnect (input), set (shader, values), remove (shader), "
